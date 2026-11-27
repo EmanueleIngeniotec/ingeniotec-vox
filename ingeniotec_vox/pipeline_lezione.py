@@ -20,8 +20,8 @@ from .core import claude, frames, transcribe
 from .core.jobs import Job
 from .docs import call_report, guida as guide_doc, lezione, pdf
 from .docs.lezione import hm, to_secs
-from .pipeline_call import (ask, call_meta, guarded, now, reset_from as _reset, retire_old,
-                            transcript_text)
+from .pipeline_call import (ask, call_meta, guarded, log_setup, now, reset_from as _reset,
+                            retire_old, transcript_text)
 from .profiles import Profile
 
 STEPS = {
@@ -139,6 +139,7 @@ def run(video: Path, out_root: Path, *, corso: str = "", numero: int | None = No
 
 
 def _run(job, video, prof, exam, meta, corso, numero, guida, docente, max_shots, workers, model):
+    log_setup(job)
     job.log(f"Dispense della lezione {numero or ''} da {video} (profilo {prof.name})".replace("  ", " "))
     base = {"corso": corso or "non indicato",
             "lezione": f"Lezione {numero} del {meta['data']}" if numero else f"Lezione del {meta['data']}"}

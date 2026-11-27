@@ -46,10 +46,18 @@ PRINT_MIN = 0.40        # somiglianza minima con l'impronta salvata di chi regis
 PRINT_MARGIN = 0.10     # … e vantaggio sulla seconda voce per contare
 PRINT_FILE = "impronte.json"
 PRINT_KEEP = 10         # l'impronta salvata è la media delle ultime ~10 call
+PRINT_SECONDS = 60.0    # s: sotto, la voce di chi registra è troppo poca per salvarne l'impronta
 
-# colori del bordo di chi parla (RGB) e tolleranza per canale
-HIGHLIGHT_COLORS = [(127, 132, 245)]   # Microsoft Teams (nuovo Teams, tema scuro e chiaro)
-COLOR_TOL = 30
+# bordo di chi parla in Microsoft Teams: indaco, (127, 132, 245) nel tema scuro, più scuro e sottile
+# (2 px, ~(60, 64, 115)…(96, 90, 160) dopo la compressione) nel tema chiaro. Si riconosce dalla tinta,
+# non da un colore fisso: il blu supera rosso e verde, che restano simili tra loro.
+BLUE_OVER = 30          # blu − max(rosso, verde)
+RG_TOL = 30             # |rosso − verde|
+BLUE_MIN = 80
+SIDE_COVER = 0.7        # quota di ogni lato del riquadro coperta dal bordo
+BOX_W = (80, 1300)      # px: larghezza e altezza ammesse di un riquadro (1080p); sotto i 70 px di altezza
+BOX_H = (70, 900)       # c'è la striscia tra due riquadri vicini evidenziati insieme
+HIGHLIGHT_WARN = 0.05   # sotto questa quota di fotogrammi chiave con un riquadro il log avvisa
 LAG = 0.8               # s: Teams evidenzia il riquadro con un po' di ritardo
 SAMPLES_PER_VOICE = 8
 PURE = 0.75             # quota dei campioni con lo stesso nome per dare il nome a tutta la voce
@@ -215,6 +223,8 @@ def load_print(name: str):
     try:
         data = json.loads(_prints_file().read_text("utf-8"))
         p = data[name.strip().casefold()]
+        if p.get("chiamate", 0) <= 1 and "secondi" not in p:
+            return None     # una sola call prima della 0.1.3: forse pochi secondi di voce
         if p.get("modello") == EMBEDDING_MODEL:
             return np.array(p["impronta"], np.float32)
     except (OSError, ValueError, KeyError, TypeError):
@@ -222,9 +232,10 @@ def load_print(name: str):
     return None
 
 
-def save_print(name: str, vec) -> int:
+def save_print(name: str, vec, seconds: float = 0.0) -> int:
     """Aggiorna l'impronta di `name` con quella di questa call (media mobile).
-    Restituisce il numero di call su cui è calcolata."""
+    Restituisce il numero di call su cui è calcolata. Un'impronta di una sola call salvata prima
+    della 0.1.3 (senza «secondi») può venire da pochi secondi di voce: si riparte da questa."""
     import json
 
     import numpy as np
@@ -237,13 +248,16 @@ def save_print(name: str, vec) -> int:
     key = name.strip().casefold()
     old = data.get(key, {})
     n = old.get("chiamate", 0) if old.get("modello") == EMBEDDING_MODEL else 0
+    if n == 1 and "secondi" not in old:
+        n = 0
     vec = np.asarray(vec, np.float64)
     if n:
         k = min(n, PRINT_KEEP - 1)
         vec = np.asarray(old["impronta"], np.float64) * k + vec
         vec /= max(float(np.linalg.norm(vec)), 1e-9)
+    secs = (old.get("secondi", 0.0) if n else 0.0) + float(seconds)
     data[key] = {"nome": name.strip(), "modello": EMBEDDING_MODEL, "chiamate": n + 1,
-                 "impronta": [round(float(x), 6) for x in vec]}
+                 "secondi": round(secs, 1), "impronta": [round(float(x), 6) for x in vec]}
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
     return n + 1
@@ -496,33 +510,39 @@ def _groups(idx) -> list[tuple[int, int]]:
     return out
 
 
+def highlight_mask(rgb):
+    """Pixel del colore del bordo di chi parla (tema scuro e chiaro di Teams)."""
+    import numpy as np
+
+    px = rgb.astype(np.int16)
+    r, g, b = px[..., 0], px[..., 1], px[..., 2]
+    return (b - np.maximum(r, g) >= BLUE_OVER) & (np.abs(r - g) <= RG_TOL) & (b >= BLUE_MIN)
+
+
 def highlight_boxes(rgb) -> list[list[int]]:
     """Rettangoli [x0, y0, x1, y1] con il bordo del colore di chi parla."""
     import numpy as np
 
-    px = rgb.astype(np.int16)
-    mask = np.zeros(rgb.shape[:2], bool)
-    for col in HIGHLIGHT_COLORS:
-        mask |= np.abs(px - np.array(col)).max(axis=2) <= COLOR_TOL
+    mask = highlight_mask(rgb)
     cols = _groups(np.where(mask.sum(0) >= 40)[0])
     rows = _groups(np.where(mask.sum(1) >= 40)[0])
     found = []
     for i, (l0, l1) in enumerate(cols):
         for r0, r1 in cols[i + 1:]:
             x0, x1 = l0, r1
-            if not 80 <= x1 - x0 <= 1300:
+            if not BOX_W[0] <= x1 - x0 <= BOX_W[1]:
                 continue
             for a, (t0, t1) in enumerate(rows):
                 for b0, b1 in rows[a + 1:]:
                     y0, y1 = t0, b1
-                    if not 50 <= y1 - y0 <= 900:
+                    if not BOX_H[0] <= y1 - y0 <= BOX_H[1]:
                         continue
                     top = mask[t0:t1 + 1, x0:x1].any(0).mean()
                     bot = mask[b0:b1 + 1, x0:x1].any(0).mean()
                     lef = mask[y0:y1, l0:l1 + 1].any(1).mean()
                     rig = mask[y0:y1, r0:r1 + 1].any(1).mean()
                     inner = mask[y0 + 6:y1 - 6, x0 + 6:x1 - 6].mean()
-                    if min(top, bot, lef, rig) > 0.8 and inner < 0.05:
+                    if min(top, bot, lef, rig) > SIDE_COVER and inner < 0.05:
                         found.append([x0, y0, x1, y1])
     # due riquadri vicini evidenziati formano anche rettangoli che li contengono: si tolgono
     return [b for b in found if not any(o != b and o[0] >= b[0] and o[1] >= b[1]
