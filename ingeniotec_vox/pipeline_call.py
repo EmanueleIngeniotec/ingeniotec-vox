@@ -15,7 +15,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-from .core import claude, diarize, frames, transcribe
+from . import __version__
+from .core import claude, diarize, env_check, frames, transcribe
 from .core.jobs import Job
 from .docs import call_report, pdf
 from .profiles import Profile
@@ -141,9 +142,13 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
         np.save(job.path("voci_impronte.npy"), emb)
         mic = res["microfono"]
         if recorder and mic.get("chi_registra") and not mic.get("incerta"):
+            secs = next((v["secondi"] for v in res["voci"] if v["id"] == mic["chi_registra"]), 0.0)
             vec = diarize.voice_print(res, emb, mic["chi_registra"])
-            if vec is not None:
-                mic["impronta_aggiornata"] = diarize.save_print(recorder, vec)
+            if secs < diarize.PRINT_SECONDS:
+                mic["impronta_non_aggiornata"] = (f"solo {secs:.0f} s di voce "
+                                                  f"(servono {diarize.PRINT_SECONDS:.0f} s)")
+            elif vec is not None:
+                mic["impronta_aggiornata"] = diarize.save_print(recorder, vec, secs)
         return res
 
     voci = job.step("voci.json", "Separazione delle voci", do_voci)
@@ -159,6 +164,8 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
                                               if mic.get("incerta") else ""))
         if mic.get("impronta_aggiornata"):
             job.log(f"  impronta di {recorder} aggiornata ({mic['impronta_aggiornata']} call)")
+        elif mic.get("impronta_non_aggiornata"):
+            job.log(f"  impronta di {recorder} non aggiornata: {mic['impronta_non_aggiornata']}")
     elif mic.get("motivo"):
         job.log(f"  traccia del microfono: {mic['motivo']}")
     elif mic:
@@ -166,6 +173,12 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
                 "(in OBS registra il microfono anche sulla traccia 2, vedi la guida)")
     riq = job.step("riquadri.json", "Riquadri evidenziati nel video",
                    lambda: diarize.scan_highlights(video))
+    seen = sum(bool(f["riquadri"]) for f in riq)
+    job.log(f"  riquadri evidenziati in {seen} fotogrammi chiave su {len(riq)}")
+    if riq and seen / len(riq) < diarize.HIGHLIGHT_WARN:
+        job.log("  ATTENZIONE: quasi nessun riquadro di chi parla riconosciuto nel video "
+                "(Teams non a schermo, vista senza riquadri o colore del bordo diverso): "
+                "le voci prenderanno il nome solo dal contenuto, controlla con «Correggi nomi»")
     evid = job.step("evidenze.json", "Campioni delle voci",
                     lambda: diarize.evidence(video, voci, riq, job.path("voci_fogli")))
 
@@ -246,6 +259,14 @@ def run(video: Path, out_root: Path, nome: str | None = None, *, with_transcript
                                      workers, model, recorder.strip()))
 
 
+def log_setup(job: Job) -> None:
+    """Versione di Vox e GPU in testa al log e in `lavoro.json`: due lavori della stessa call fatti
+    su PC diversi si confrontano solo sapendo con che cosa sono stati fatti."""
+    gpu = env_check.gpu_name()
+    job.log(f"Ingeniotec Vox {__version__} · GPU {gpu or 'non letta'}")
+    job.record(versione=__version__, gpu=gpu)
+
+
 def now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
@@ -285,6 +306,7 @@ def retire_old(job: Job, new: list[Path]) -> None:
 
 def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_minutes: float,
          workers: int, model: str | None, recorder: str = "") -> list[Path]:
+    log_setup(job)
     job.log(f"Report di call da {video}")
     meta = call_meta(video)
     prof = Profile("call_report")

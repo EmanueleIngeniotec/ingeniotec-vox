@@ -43,11 +43,19 @@ def check_gpu() -> Check:
     if count == 0:
         return Check("GPU", False, "Nessuna GPU NVIDIA rilevata. "
                      "Il programma richiede una scheda NVIDIA con driver aggiornato.")
-    name = ""
-    if shutil.which("nvidia-smi"):
-        r = _run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"])
-        name = r.stdout.strip().splitlines()[0] if r.returncode == 0 and r.stdout.strip() else ""
+    name = gpu_name()
     return Check("GPU", True, f"GPU NVIDIA disponibile{': ' + name if name else ''}.")
+
+
+def gpu_name() -> str:
+    """Nome e memoria della GPU NVIDIA secondo nvidia-smi («» se non si legge)."""
+    if not shutil.which("nvidia-smi"):
+        return ""
+    try:
+        r = _run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"])
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip().splitlines()[0] if r.returncode == 0 and r.stdout.strip() else ""
 
 
 SETUP_SCRIPT = Path(__file__).with_name("claude_setup.ps1")
