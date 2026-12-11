@@ -54,9 +54,14 @@ PRINT_SECONDS = 60.0    # s: sotto, la voce di chi registra è troppo poca per s
 BLUE_OVER = 30          # blu − max(rosso, verde)
 RG_TOL = 30             # |rosso − verde|
 BLUE_MIN = 80
+# bordo di chi parla in Google Meet (sempre scuro): azzurro chiaro #A8C7FA, 4 px, ~(155…180, 183…204, 234…255)
+MEET_GR = (18, 50)      # verde − rosso (indaco di Teams: ≤ 12)
+MEET_BG = 30            # blu − verde, minimo
+MEET_MIN = (120, 200)   # rosso e blu minimi
 SIDE_COVER = 0.7        # quota di ogni lato del riquadro coperta dal bordo
 BOX_W = (80, 1300)      # px: larghezza e altezza ammesse di un riquadro (1080p); sotto i 70 px di altezza
 BOX_H = (70, 900)       # c'è la striscia tra due riquadri vicini evidenziati insieme
+BOX_RATIO = (0.5, 2.5)  # larghezza/altezza: i riquadri dei partecipanti, non linee lunghe nei contenuti condivisi
 HIGHLIGHT_WARN = 0.05   # sotto questa quota di fotogrammi chiave con un riquadro il log avvisa
 LAG = 0.8               # s: Teams evidenzia il riquadro con un po' di ritardo
 SAMPLES_PER_VOICE = 8
@@ -514,20 +519,42 @@ def _groups(idx) -> list[tuple[int, int]]:
     return out
 
 
-def highlight_mask(rgb):
-    """Pixel del colore del bordo di chi parla (tema scuro e chiaro di Teams)."""
+def highlight_masks(rgb) -> list:
+    """Pixel del colore del bordo di chi parla, una maschera per tinta: Teams (tema scuro e
+    chiaro) e Google Meet."""
     import numpy as np
 
     px = rgb.astype(np.int16)
     r, g, b = px[..., 0], px[..., 1], px[..., 2]
-    return (b - np.maximum(r, g) >= BLUE_OVER) & (np.abs(r - g) <= RG_TOL) & (b >= BLUE_MIN)
+    teams = (b - np.maximum(r, g) >= BLUE_OVER) & (np.abs(r - g) <= RG_TOL) & (b >= BLUE_MIN)
+    meet = ((g - r >= MEET_GR[0]) & (g - r <= MEET_GR[1]) & (b - g >= MEET_BG)
+            & (r >= MEET_MIN[0]) & (b >= MEET_MIN[1]))
+    return [teams, meet]
 
 
 def highlight_boxes(rgb) -> list[list[int]]:
-    """Rettangoli [x0, y0, x1, y1] con il bordo del colore di chi parla."""
+    """Rettangoli [x0, y0, x1, y1] con il bordo del colore di chi parla.
+
+    Si cercano sull'unione delle tinte (un bordo piccolo e compresso cade in parte nell'una e
+    in parte nell'altra) e su ogni tinta da sola (dentro il bordo azzurro di Meet può esserci
+    l'altra tinta, per esempio una felpa blu scuro, che sull'unione riempirebbe l'interno;
+    IC_537, 16/11/2026)."""
     import numpy as np
 
-    mask = highlight_mask(rgb)
+    tints = highlight_masks(rgb)
+    found = []
+    for mask in [np.logical_or.reduce(tints), *tints]:
+        for box in _boxes(mask):
+            if not any(all(abs(u - v) <= 8 for u, v in zip(box, o)) for o in found):
+                found.append(box)
+    # due riquadri vicini evidenziati formano anche rettangoli che li contengono: si tolgono
+    return [b for b in found if not any(o != b and o[0] >= b[0] and o[1] >= b[1]
+                                        and o[2] <= b[2] and o[3] <= b[3] for o in found)]
+
+
+def _boxes(mask) -> list[list[int]]:
+    import numpy as np
+
     cols = _groups(np.where(mask.sum(0) >= 40)[0])
     rows = _groups(np.where(mask.sum(1) >= 40)[0])
     found = []
@@ -541,6 +568,8 @@ def highlight_boxes(rgb) -> list[list[int]]:
                     y0, y1 = t0, b1
                     if not BOX_H[0] <= y1 - y0 <= BOX_H[1]:
                         continue
+                    if not BOX_RATIO[0] <= (x1 - x0) / (y1 - y0) <= BOX_RATIO[1]:
+                        continue
                     top = mask[t0:t1 + 1, x0:x1].any(0).mean()
                     bot = mask[b0:b1 + 1, x0:x1].any(0).mean()
                     lef = mask[y0:y1, l0:l1 + 1].any(1).mean()
@@ -548,7 +577,6 @@ def highlight_boxes(rgb) -> list[list[int]]:
                     inner = mask[y0 + 6:y1 - 6, x0 + 6:x1 - 6].mean()
                     if min(top, bot, lef, rig) > SIDE_COVER and inner < 0.05:
                         found.append([x0, y0, x1, y1])
-    # due riquadri vicini evidenziati formano anche rettangoli che li contengono: si tolgono
     return [b for b in found if not any(o != b and o[0] >= b[0] and o[1] >= b[1]
                                         and o[2] <= b[2] and o[3] <= b[3] for o in found)]
 

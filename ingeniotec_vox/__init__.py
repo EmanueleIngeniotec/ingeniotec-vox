@@ -1,4 +1,4 @@
 """Ingeniotec Vox: dispense e report da registrazioni video."""
 
-__version__ = "0.1.3"
+__version__ = "0.1.4"
 REPO_URL = "https://github.com/EmanueleIngeniotec/ingeniotec-vox"

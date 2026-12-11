@@ -1,10 +1,11 @@
-"""Controlli senza video né GPU su riquadri di Teams e impronta di chi registra (0.1.3).
+"""Controlli senza video né GPU su riquadri di Teams e Meet e impronta di chi registra (0.1.3–0.1.4).
 
     .venv\\Scripts\\python tests\\test_riquadri.py
 
 Riquadri: un fotogramma 1080p sintetico per tema, con i colori del bordo misurati sulle call
 reali (OM_473, 27/11/2026: tema scuro 127,132,245 spesso 3 px; tema chiaro indaco scuro 2 px,
-sbiadito dalla compressione). Impronta: file temporaneo al posto di %LOCALAPPDATA%.
+sbiadito dalla compressione) e Google Meet (IC_537, 16/11/2026: azzurro #A8C7FA, 4 px).
+Impronta: file temporaneo al posto di %LOCALAPPDATA%.
 """
 
 import json
@@ -22,6 +23,8 @@ from ingeniotec_vox.core import diarize  # noqa: E402
 DARK = {"sfondo": (31, 31, 31), "riquadro": (60, 60, 60), "bordo": [(128, 132, 229), (126, 138, 238),
                                                                       (99, 100, 167)]}
 LIGHT = {"sfondo": (245, 245, 247), "riquadro": (190, 180, 170), "bordo": [(59, 62, 113), (96, 90, 160)]}
+MEET = {"sfondo": (18, 18, 18), "riquadro": (60, 60, 60), "bordo": [(155, 183, 234), (168, 196, 247),
+                                                                      (166, 197, 249), (173, 204, 255)]}
 TILE = (962, 73, 1389, 312)          # riquadro della griglia 4×4 di Teams a 1080p
 
 
@@ -52,7 +55,7 @@ def near(found: list, want: tuple, tol: int = 3) -> bool:
 
 
 def test_temi() -> None:
-    for nome, theme in (("scuro", DARK), ("chiaro", LIGHT)):
+    for nome, theme in (("scuro", DARK), ("chiaro", LIGHT), ("meet", MEET)):
         found = diarize.highlight_boxes(frame(theme, [TILE]))
         assert len(found) == 1 and near(found, TILE), (nome, found)
         # bordo sbiadito: ~25% dei pixel persi, come il lato superiore misurato nel tema chiaro
@@ -72,6 +75,19 @@ def test_due_riquadri_vicini() -> None:
 def test_cielo_blu_non_e_un_bordo() -> None:
     img = frame(LIGHT, [])
     img[316:554, 962:1389] = (100, 150, 220)       # sfondo virtuale con cielo (equitix)
+    assert diarize.highlight_boxes(img) == []
+
+
+def test_felpa_blu_dentro_il_bordo_meet() -> None:
+    # Fadelli (IC_537, 16/11): felpa blu scuro, tinta di Teams, dentro il bordo azzurro di Meet
+    img = frame(MEET, [TILE])
+    img[120:300, 1050:1300] = (33, 52, 112)
+    assert near(diarize.highlight_boxes(img), TILE)
+
+
+def test_linea_lunga_non_e_un_riquadro() -> None:
+    # rettangolo azzurro lungo e basso in un disegno CAD condiviso (IC_537, 16/11): proporzioni 6:1
+    img = frame(MEET, [(300, 500, 1100, 630)])
     assert diarize.highlight_boxes(img) == []
 
 
