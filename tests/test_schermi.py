@@ -73,6 +73,19 @@ def test_ultrawide_unico_non_si_divide() -> None:
     assert frames.split(gs, 2) == 1
 
 
+def test_galleria_su_ultrawide_non_si_divide() -> None:
+    """Teams a tutto schermo su un 32:9: due webcam diverse, separate da uno spazio al centro."""
+    rng = np.random.default_rng(0)
+    gs = []
+    for _ in range(6):
+        img = np.full((360, 1280), 31, np.uint8)
+        img[:25] = 20                                         # barra del titolo, continua
+        img[40:330, 120:638] = rng.integers(40, 220, (290, 518))   # webcam 1
+        img[40:330, 642:1160] = rng.integers(40, 220, (290, 518))  # webcam 2, spazio 4 px
+        gs.append(img)
+    assert frames.split(gs, 2) == 1
+
+
 def test_due_monitor_si_dividono() -> None:
     a, b = _continua(shift=0), _continua(shift=17)[:, ::-1]
     two = np.concatenate([a[:, :640], b[:, :640]], axis=1)   # righe sfalsate tra i due lati

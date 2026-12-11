@@ -65,8 +65,16 @@ def split(grays, n: int) -> int:
             # in un'immagine continua proseguono di là, tra due monitor no
             ev = np.abs(np.diff(g[:, c - 8:c + 8], axis=0))
             left, right = ev[:, :6].mean(axis=1), ev[:, 10:].mean(axis=1)
+            # striscia di sfondo che attraversa il centro (spazio tra due riquadri di una
+            # galleria su un unico monitor): le due colonne del confine sono uguali e quasi
+            # piatte dall'alto in basso; l'immagine è continua, i lati non contano
+            band = g[:, c - 1:c + 1]
+            strip = (float(np.abs(band[:, 0] - band[:, 1]).mean()) < 1
+                     and float(np.abs(np.diff(band, axis=0)).mean()) < 0.5)
             if bars or seam > max(3 * ref, ref + 3):
                 useful, votes = useful + 1, votes + 1
+            elif strip:
+                useful += 1
             elif left.std() > 1 and right.std() > 1:
                 useful += 1
                 votes += float(np.corrcoef(left, right)[0, 1]) < 0.5
