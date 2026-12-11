@@ -11,6 +11,7 @@ in quel caso gli interventi si attribuiscono dal solo contenuto, come prima.
 import json
 import re
 import shutil
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -283,6 +284,7 @@ def guarded(job: Job, fn) -> list[Path]:
         raise
     except BaseException as exc:
         job.log(f"ERRORE: {type(exc).__name__}: {exc}")
+        job.log_detail(traceback.format_exc())
         job.record(esito="errore", messaggio=f"{exc}", aggiornato=now())
         raise
     job.record(esito="completato", messaggio="", aggiornato=now(),
