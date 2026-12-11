@@ -333,7 +333,12 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
                   lambda: frames.candidates(video, job.path("fotogrammi")))
     job.step("fogli.json", "Fogli di anteprima",
              lambda: frames.contact_sheets(fr, job.path("fotogrammi"), job.path("fogli")))
-    frame_list = ", ".join(f"{f['id']} ({f['min']})" for f in fr)
+    frame_list = ", ".join(frames.label(f) for f in fr)
+    n_screens = max((f.get("schermo", 1) for f in fr), default=1)
+    if n_screens > 1:
+        job.log(f"  registrazione con {n_screens} schermi affiancati: "
+                + ", ".join(f"schermo {k} {sum(f.get('schermo') == k for f in fr)} fotogrammi"
+                            for k in range(1, n_screens + 1)))
 
     # 3. partecipanti dai riquadri con i nomi
     part = job.step("partecipanti.json", "Partecipanti dai fotogrammi",

@@ -7,6 +7,8 @@ Argomenti dell'allegato (titolo, inizio–fine):
 
 Fotogrammi disponibili (id, minuto): {fotogrammi}
 
+Se un fotogramma ha «schermo N», la registrazione riprendeva più monitor affiancati e il fotogramma è uno solo di questi schermi: di solito uno mostra la finestra della riunione con i riquadri, l'altro il contenuto che chi registra sta condividendo.
+
 Compito:
 1. Guarda tutti i fogli di anteprima con lo strumento Read.
 2. Scegli al massimo {max} fotogrammi utili a capire la discussione: disegni, tavole, documenti, tabelle o slide condivise mentre se ne parla. Preferisci il contenuto condiviso alla griglia dei volti (al massimo una griglia, solo se non c'è altro). Evita fotogrammi quasi uguali tra loro, schermi neri o di transizione, caselle di posta e finestre non pertinenti.

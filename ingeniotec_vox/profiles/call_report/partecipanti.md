@@ -2,6 +2,8 @@ Nella cartella di lavoro ci sono i fogli di anteprima della riunione (`fogli/fog
 
 Elenco dei fotogrammi: {fotogrammi}
 
+Se un fotogramma ha «schermo N», la registrazione riprendeva più monitor affiancati e il fotogramma è uno solo di questi schermi: di solito uno mostra la finestra della riunione con i riquadri, l'altro il contenuto che chi registra sta condividendo.
+
 Compito:
 1. Guarda i fogli di anteprima con lo strumento Read.
 2. Individua i fotogrammi in cui si vede la griglia dei partecipanti o i riquadri con i nomi (Teams/Meet). Apri a piena risoluzione i 2–4 più leggibili e leggi i nomi scritti nei riquadri.
