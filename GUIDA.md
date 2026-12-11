@@ -1,6 +1,6 @@
 # Ingeniotec Vox – Guida per chi lo usa
 
-Vox prende una registrazione video (una call di Teams o una lezione online) e prepara i documenti in Word e PDF: il **report della call** oppure le **dispense della lezione**. Il video resta sul tuo PC; a Claude va solo il testo trascritto e qualche immagine.
+Vox prende una registrazione video (una call di Teams o Google Meet, o una lezione online) e prepara i documenti in Word e PDF: il **report della call** oppure le **dispense della lezione**. Il video resta sul tuo PC; a Claude va solo il testo trascritto e qualche immagine.
 
 ## Cosa serve
 | | |
@@ -41,7 +41,7 @@ I risultati vanno in `Documenti\Ingeniotec Vox\` (si cambia da **Impostazioni �
 Tempi indicativi (misurati su questo tipo di PC): una call di 1 ora e mezza circa 20 minuti, una lezione di 3 ore e mezza circa 45–60 minuti.
 
 ## Registrare una call con OBS (perché la tua voce abbia il tuo nome)
-Vox dà un nome alle voci guardando quale riquadro di Teams è evidenziato mentre una persona parla. Il **tuo** riquadro però non si riconosce (è piccolo, spesso con le sole iniziali): se la registrazione ha una sola traccia audio, la tua voce finisce sotto il nome di un altro. Per evitarlo OBS registra il tuo microfono anche su una **seconda traccia audio**, e Vox riconosce la tua voce da lì.
+Vox dà un nome alle voci guardando quale riquadro di Teams o Meet è evidenziato mentre una persona parla. Il **tuo** riquadro però non si riconosce (è piccolo, spesso con le sole iniziali): se la registrazione ha una sola traccia audio, la tua voce finisce sotto il nome di un altro. Per evitarlo OBS registra il tuo microfono anche su una **seconda traccia audio**, e Vox riconosce la tua voce da lì.
 
 Come sono fatte le due tracce:
 
@@ -79,6 +79,7 @@ Si imposta una volta sola; i passi sono per OBS 30 o successivo, in italiano (tr
 - **Cuffie con microfono**: con le casse del portatile la voce degli altri rientra un po' nel microfono. Vox lo regge (conta da dove viene la maggior parte dell'energia), ma con le cuffie la traccia 2 è più pulita.
 - **Teams a schermo**: tieni la finestra della riunione grande e non coperta da altre finestre, con i riquadri dei partecipanti visibili (vista Galleria, o la striscia dei riquadri durante una condivisione). Vox legge i nomi dai riquadri.
 - **Tema di Teams**: chiaro e scuro vanno bene entrambi (da Vox 0.1.3).
+- **Google Meet**: va bene anche Meet (da Vox 0.1.4), nel browser con i riquadri dei partecipanti visibili, come per Teams.
 - **Microfono silenziato**: con NVIDIA Broadcast o programmi simili, mentre sei in muto la traccia 2 è silenzio totale. È normale, non è un errore di registrazione.
 - **Un collega nella tua stanza**: il tuo microfono sente anche lui, e Vox lo tiene come voce a parte («nella stanza, dal microfono»). Tu sei la voce più forte nel microfono (sei il più vicino) e, dalle call successive, quella più simile alla tua voce salvata da Vox. Vox salva la tua voce solo da call in cui hai parlato almeno un minuto. Se i due indizi non bastano, in **Correggi nomi…** la tua voce compare come «chi registra? da controllare»: controlla le frasi e scegli il nome giusto.
 
@@ -92,7 +93,7 @@ Si imposta una volta sola; i passi sono per OBS 30 o successivo, in italiano (tr
 | Finestra «Limite d'uso di Claude» | L'account ha i crediti a pagamento (uso extra) e Vox si è fermato al 90% del limite per non consumarli. **Aspetta**: riprendi quando il limite si azzera, senza costi. **Continua a pagamento**: il lavoro prosegue subito e la parte oltre il limite viene addebitata sull'account. |
 | Lavoro interrotto (PC spento, errore) | In **Lavori recenti** premi **Riprendi**. **Rifai da capo** solo se il risultato era sbagliato. |
 | Nomi sbagliati nel report di una call | **Correggi nomi…**: scegli il nome giusto per ogni voce, Vox rifà il report. |
-| Nel report quasi nessuna voce ha un nome; nel `vox.log` c'è «ATTENZIONE: quasi nessun riquadro di chi parla riconosciuto» | Nel video Vox non vede quale riquadro di Teams è evidenziato: finestra della riunione coperta o troppo piccola, oppure una vista senza riquadri. Per questa call usa **Correggi nomi…**; per le prossime vedi «Consigli» in «Registrare una call con OBS». |
+| Nel report quasi nessuna voce ha un nome; nel `vox.log` c'è «ATTENZIONE: quasi nessun riquadro di chi parla riconosciuto» | Nel video Vox non vede quale riquadro di Teams o Meet è evidenziato: finestra della riunione coperta o troppo piccola, oppure una vista senza riquadri. Per questa call usa **Correggi nomi…**; per le prossime vedi «Consigli» in «Registrare una call con OBS». |
 | Quello che hai detto tu è attribuito a un altro | La registrazione ha una sola traccia audio: imposta OBS come in «Registrare una call con OBS». Per le call già registrate usa **Correggi nomi…**. |
 | Errore su Word o sul PDF | Chiudi le finestre di dialogo aperte in Word e premi **Riprendi**. |
 | «Spazio libero insufficiente» | Libera spazio o scegli un'altra cartella dei risultati. |
