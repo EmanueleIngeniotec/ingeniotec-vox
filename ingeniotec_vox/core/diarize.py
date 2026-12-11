@@ -106,11 +106,15 @@ def _embeddings(samples, units, threads: int, progress=None):
                                              num_threads=threads)
     ex = so.SpeakerEmbeddingExtractor(cfg)
     out = []
+    end = len(samples) / SAMPLE_RATE
     for n, (_, u0, u1) in enumerate(units):
+        # Whisper a volte mette segmenti oltre la fine dell'audio (saluti «inventati» sul silenzio
+        # finale): il pezzo si riporta dentro l'audio, altrimenti l'impronta esce vuota
+        u0, u1 = min(max(u0, 0.0), end), min(max(u1, 0.0), end)
         if u1 - u0 < MIN_UNIT:
-            c = (u0 + u1) / 2
-            u0, u1 = c - MIN_UNIT / 2, c + MIN_UNIT / 2
-        x = samples[max(0, int(u0 * SAMPLE_RATE)):int(u1 * SAMPLE_RATE)]
+            c = min(max((u0 + u1) / 2, MIN_UNIT / 2), max(end - MIN_UNIT / 2, MIN_UNIT / 2))
+            u0, u1 = max(0.0, c - MIN_UNIT / 2), c + MIN_UNIT / 2
+        x = samples[int(u0 * SAMPLE_RATE):int(u1 * SAMPLE_RATE)]
         st = ex.create_stream()
         st.accept_waveform(SAMPLE_RATE, x)
         st.input_finished()

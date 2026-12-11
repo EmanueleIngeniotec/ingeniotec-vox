@@ -96,7 +96,9 @@ def transcribe(audio: Path, model: str | None = None, max_seconds: float | None 
     segments, info = wm.transcribe(samples, language=language, vad_filter=True, beam_size=5)
     result = []
     for s in segments:
-        result.append(Segment(round(s.start, 2), round(s.end, 2), s.text.strip()))
+        if s.start >= duration:     # oltre la fine dell'audio: testo inventato da Whisper
+            continue
+        result.append(Segment(round(s.start, 2), round(min(s.end, duration), 2), s.text.strip()))
         if progress and duration:
             progress(min(s.end / duration, 1.0))
     return {

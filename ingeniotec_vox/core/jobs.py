@@ -45,6 +45,12 @@ class Job:
             self._echo(msg)
             sys.stdout.flush()
 
+    def log_detail(self, text: str) -> None:
+        """Testo lungo (es. traceback) solo nel file `vox.log`, non nella finestra."""
+        with self._lock:
+            with self._log.open("a", encoding="utf-8") as f:
+                f.write(text.rstrip() + "\n")
+
     def phase(self, key: str) -> None:
         """Inizio di una fase (per la barra di avanzamento della GUI)."""
         if key != self._phase:
