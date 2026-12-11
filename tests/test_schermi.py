@@ -60,6 +60,51 @@ def test_candidati_per_schermo() -> None:
         assert len(sheets) == 1 and sheets[0]["ids"] == ["f001", "f002", "f003", "f004"]
 
 
+def _continua(w: int = 1280, h: int = 360, shift: int = 0) -> np.ndarray:
+    """Un'unica schermata larga: righe orizzontali e sfumatura che attraversano il centro."""
+    y, x = np.mgrid[0:h, 0:w]
+    img = (60 + 0.08 * x + 0.1 * y).astype(np.float32)
+    img[((y + shift) % 37) < 3] = 220                         # righe di testo/bordi orizzontali
+    return img.clip(0, 255).astype(np.uint8)
+
+
+def test_ultrawide_unico_non_si_divide() -> None:
+    gs = [_continua(shift=s) for s in range(0, 60, 6)]
+    assert frames.split(gs, 2) == 1
+
+
+def test_due_monitor_si_dividono() -> None:
+    a, b = _continua(shift=0), _continua(shift=17)[:, ::-1]
+    two = np.concatenate([a[:, :640], b[:, :640]], axis=1)   # righe sfalsate tra i due lati
+    assert frames.split([two] * 4, 2) == 2
+    bars = two.copy()
+    bars[:, 600:680] = 0                                      # monitor con bande nere ai lati
+    assert frames.split([bars] * 4, 2) == 2
+    assert frames.split([two], 1) == 1
+
+
+def test_video_ultrawide_unico() -> None:
+    import av
+
+    with tempfile.TemporaryDirectory() as tmp:
+        video = Path(tmp) / "ultrawide.mp4"
+        with av.open(str(video), "w") as out:
+            st = out.add_stream("libx264", rate=1)
+            st.width, st.height, st.pix_fmt = 1280, 360, "yuv420p"
+            st.codec_context.gop_size = 1
+            for t in range(30):
+                g = _continua(shift=t * 5)
+                fr = av.VideoFrame.from_ndarray(np.dstack([g] * 3), format="rgb24")
+                fr.pts, fr.time_base = t, Fraction(1, 1)
+                for p in st.encode(fr):
+                    out.mux(p)
+            for p in st.encode():
+                out.mux(p)
+        assert frames.video_screens(video) == 1
+        found = frames.candidates(video, Path(tmp) / "fotogrammi")
+        assert found and all("schermo" not in f for f in found)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

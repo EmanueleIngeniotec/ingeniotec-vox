@@ -6,7 +6,9 @@ schermata condivisa, una slide nuova, il passaggio alla griglia dei volti.
 
 Una registrazione di più schermi affiancati (tela OBS 3840×1080 con due monitor, vedi
 GUIDA.md) si divide in schermi 16:9: i cambi si cercano su ciascuno e ogni candidato è uno
-schermo solo, a piena risoluzione, con il numero dello schermo (`schermo`).
+schermo solo, a piena risoluzione, con il numero dello schermo (`schermo`). Il formato da
+solo non basta (un monitor ultrawide 32:9 ha lo stesso formato di due 16:9): si divide solo se
+al confine tra gli schermi l'immagine ha un salto netto (`split`).
 """
 
 from pathlib import Path
@@ -32,6 +34,76 @@ def screens(width: int, height: int) -> int:
     return max(1, round(width / height / (16 / 9)))
 
 
+SEAM_REF = 40           # pixel ai lati del confine per il confronto
+
+
+def split(grays, n: int) -> int:
+    """`n` se le immagini in scala di grigi hanno un confine netto tra gli `n` schermi, altrimenti 1.
+
+    Due monitor affiancati hanno contenuti indipendenti: alla colonna di confine la differenza
+    tra pixel vicini è molto più alta che nelle colonne accanto, oppure c'è una banda nera
+    (monitor con un formato diverso, riquadrato da OBS), oppure le linee orizzontali dei due
+    lati non coincidono. In un monitor ultrawide unico una finestra attraversa il centro
+    senza salti e con le stesse linee. Serve almeno metà delle immagini utili.
+    """
+    import numpy as np
+
+    if n <= 1:
+        return 1
+    votes = useful = 0
+    for g in grays:
+        g = np.asarray(g, np.float32)
+        d = np.abs(np.diff(g, axis=1)).mean(axis=0)        # d[i]: colonne i e i+1
+        for k in range(1, n):
+            c = round(k * g.shape[1] / n)
+            if c < SEAM_REF + 4 or c > g.shape[1] - SEAM_REF - 4:
+                continue
+            seam = float(d[c - 2:c + 1].max())
+            ref = float(np.median(np.concatenate([d[c - SEAM_REF:c - 3], d[c + 2:c + SEAM_REF]])))
+            bars = all(g[:, j].mean() < 8 and g[:, j].std() < 2 for j in (c - 1, c))
+            # linee orizzontali (bordi, barre, testo) appena a sinistra e a destra del confine:
+            # in un'immagine continua proseguono di là, tra due monitor no
+            ev = np.abs(np.diff(g[:, c - 8:c + 8], axis=0))
+            left, right = ev[:, :6].mean(axis=1), ev[:, 10:].mean(axis=1)
+            if bars or seam > max(3 * ref, ref + 3):
+                useful, votes = useful + 1, votes + 1
+            elif left.std() > 1 and right.std() > 1:
+                useful += 1
+                votes += float(np.corrcoef(left, right)[0, 1]) < 0.5
+            elif seam >= 3 or ref >= 1:
+                useful += 1
+    return n if useful and 2 * votes >= useful else 1
+
+
+def sample_grays(video: Path, count: int = 12) -> list:
+    """`count` fotogrammi chiave in scala di grigi, distribuiti sulla durata del video."""
+    import av
+
+    out = []
+    with av.open(str(video)) as c:
+        st = c.streams.video[0]
+        st.codec_context.skip_frame = "NONKEY"
+        duration = (c.duration or 0) / 1e6
+        for i in range(count):
+            try:
+                c.seek(int((i + 0.5) / count * duration * 1e6))
+                fr = next(c.decode(st))
+            except (StopIteration, av.error.FFmpegError):
+                continue
+            out.append(fr.to_ndarray(format="gray"))
+    return out
+
+
+def video_screens(video: Path) -> int:
+    """Schermi affiancati nella registrazione: formato più conferma del confine netto."""
+    import av
+
+    with av.open(str(video)) as c:
+        cc = c.streams.video[0].codec_context
+        n = screens(cc.width, cc.height)
+    return split(sample_grays(video), n) if n > 1 else 1
+
+
 def candidates(video: Path, out_dir: Path, progress=None,
                max_candidates: int = MAX_CANDIDATES) -> list[dict]:
     """Salva i fotogrammi candidati in `out_dir` e ne restituisce l'elenco."""
@@ -44,7 +116,7 @@ def candidates(video: Path, out_dir: Path, progress=None,
         st = c.streams.video[0]
         st.codec_context.skip_frame = "NONKEY"
         duration = (c.duration or 0) / 1e6
-        n = screens(st.codec_context.width, st.codec_context.height)
+        n = video_screens(video)
         last, last_t = [None] * n, [-MIN_GAP] * n
         for fr in c.decode(st):
             if fr.time is None:

@@ -704,7 +704,9 @@ def _voice_sheet(voice: str, samples: list[dict], images: dict, dst: Path) -> No
     """Per ogni campione: fotogramma intero ridotto (riquadro in rosso) e riquadro ingrandito."""
     from PIL import Image, ImageDraw, ImageFont
 
-    from .frames import hms, screens
+    import numpy as np
+
+    from .frames import hms, screens, split
 
     try:
         font = ImageFont.truetype("arialbd.ttf", 20)
@@ -715,11 +717,13 @@ def _voice_sheet(voice: str, samples: list[dict], images: dict, dst: Path) -> No
     rows = (len(samples) + cols - 1) // cols
     sheet = Image.new("RGB", (cols * 2 * W, rows * H), "white")
     draw = ImageDraw.Draw(sheet)
+    first = images[samples[0]["t"]] if samples else None
+    n = split([np.asarray(images[s["t"]].convert("L")) for s in samples],
+              screens(first.width, first.height)) if first else 1
     for k, s in enumerate(samples):
         im = images[s["t"]].convert("RGB")
         x, y = (k % cols) * 2 * W, (k // cols) * H
         x0, y0, x1, y1 = s["riquadro"]
-        n = screens(im.width, im.height)
         if n > 1:               # più monitor affiancati: solo lo schermo con il riquadro
             w = im.width / n
             left = round(int((x0 + x1) / 2 // w) * w)
