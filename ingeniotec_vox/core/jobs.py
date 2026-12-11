@@ -26,16 +26,23 @@ def emit(**event) -> None:
         print(EVENT_PREFIX + json.dumps(event, ensure_ascii=False), flush=True)
 
 
+def writable(folder: Path) -> None:
+    """Toglie la sola lettura ai file di un lavoro copiato dal server: senza, non si potrebbe
+    scrivere il log, rifare una fase (cancellazione dei checkpoint) né riscrivere report e PDF."""
+    for f in Path(folder).rglob("*"):
+        try:
+            if f.is_file() and not os.access(f, os.W_OK):
+                os.chmod(f, stat.S_IWRITE | stat.S_IREAD)
+        except OSError:
+            pass
+
+
 class Job:
     def __init__(self, out_dir: Path, echo=print, steps: dict | None = None):
         self.out = Path(out_dir)
         self.work = self.out / "_lavoro"
         self.work.mkdir(parents=True, exist_ok=True)
-        # un lavoro copiato dal server ha i file in sola lettura: senza questo non si
-        # potrebbe né scrivere il log né rifare una fase (cancellazione dei checkpoint)
-        for f in self.work.rglob("*"):
-            if f.is_file() and not os.access(f, os.W_OK):
-                os.chmod(f, stat.S_IWRITE | stat.S_IREAD)
+        writable(self.out)
         self._echo = echo
         self._log = self.work / "vox.log"
         self._lock = threading.Lock()

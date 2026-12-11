@@ -84,7 +84,7 @@ Serve se hai due monitor e durante la call condividi tu un documento o un disegn
 4. Nell'anteprima di OBS devi vedere i due monitor uno accanto all'altro, ciascuno a riempire metà dell'immagine, con la riunione **a sinistra**. Il riquadro di delimitazione fa stare ogni monitor nella sua metà anche se ha una risoluzione diversa (per esempio 2560x1440): Vox divide l'immagine in due metà uguali.
 5. Durante la call condividi il monitor di destra, oppure una finestra che sta lì. Sul monitor di sinistra tieni la finestra della riunione grande e con i riquadri dei partecipanti: se Teams la riduce a una miniatura quando inizi a condividere, riaprila e ingrandiscila.
 
-Nel `vox.log` del lavoro la riga «registrazione con 2 schermi affiancati» conferma che Vox ha diviso l'immagine. Il file pesa circa il doppio. Tutto quello che c'è sul secondo monitor finisce nella registrazione, anche quando non condividi: chiudi lì posta e chat private. Se hai un solo monitor, salta questa sezione.
+Nel `vox.log` del lavoro la riga «registrazione con 2 schermi affiancati» conferma che Vox ha diviso l'immagine. Il file pesa di più, quanto dipende da cosa cambia sul secondo monitor: con un documento o un disegno fermo poco, con molti scorrimenti o un video fino al doppio (in genere 1–4 GB all'ora). Tutto quello che c'è sul secondo monitor finisce nella registrazione, anche quando non condividi: chiudi lì posta e chat private. Se hai un solo monitor, salta questa sezione.
 
 ### Consigli
 - **Cuffie con microfono**: con le casse del portatile la voce degli altri rientra un po' nel microfono. Vox lo regge (conta da dove viene la maggior parte dell'energia), ma con le cuffie la traccia 2 è più pulita.

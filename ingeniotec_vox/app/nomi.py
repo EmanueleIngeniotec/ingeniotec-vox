@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QGridLayout
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from ..core.diarize import MIN_VOICE
+from ..core.jobs import writable
 from ..pipeline_call import CORREZIONI
 
 KEEP = "(lascia com'è)"
@@ -147,5 +148,6 @@ class NamesDialog(QDialog):
 
     def _save(self) -> None:
         data = {"voci": self.corrections()}
+        writable(self.work)     # lavoro copiato dal server: file in sola lettura
         (self.work / CORREZIONI).write_text(json.dumps(data, ensure_ascii=False, indent=2), "utf-8")
         self.accept()
