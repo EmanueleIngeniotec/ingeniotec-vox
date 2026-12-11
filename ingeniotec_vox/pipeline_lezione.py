@@ -187,7 +187,8 @@ def _run(job, video, prof, exam, meta, corso, numero, guida, docente, max_shots,
         t0 = to_secs(c["inizio"]) - MARGIN
         t1 = (to_secs(chapters[i + 1]["inizio"]) if i + 1 < len(chapters) else meta["durata"]) + MARGIN
         seg = [s for s in tr["segments"] if t0 <= s["start"] < t1]
-        shots = [f"{f['id']} ({hm(f['t'])}, {f['file']})" for f in fr if t0 <= f["t"] < t1]
+        shots = [f"{f['id']} ({hm(f['t'])}{', schermo ' + str(f['schermo']) if f.get('schermo') else ''}, "
+                 f"{f['file']})" for f in fr if t0 <= f["t"] < t1]
         return job.step(f"capitoli/capitolo_{i + 1:02d}.json", f"Capitolo {i + 1}/{len(chapters)}",
                         lambda: ask(job, prof, "capitolo", f"capitolo {i + 1}", {
                             **base, "titolo_lezione": st["titolo"], "docente": st["docente"] or "non noto",

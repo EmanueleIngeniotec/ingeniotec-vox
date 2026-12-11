@@ -75,6 +75,17 @@ Si imposta una volta sola; i passi sono per OBS 30 o successivo, in italiano (tr
 2. Apri il file con VLC: menu **Audio → Traccia audio** deve mostrare **due tracce**; sulla traccia 2 senti solo la tua voce (gli altri al massimo molto bassi).
 3. Dopo il primo report, nel `vox.log` del lavoro (cartella `_lavoro`) cerca le righe «traccia del microfono: …» e «chi registra (traccia del microfono): …»: confermano che Vox ha usato la traccia 2. Se trovi «una sola traccia audio» o «la traccia 2 non è il solo microfono», ricontrolla i punti 2 e 3.
 
+### 6. Due monitor: se condividi tu lo schermo
+Serve se hai due monitor e durante la call condividi tu un documento o un disegno. Se OBS registra solo il monitor con Teams, quello che condividi non finisce nel video; in più, mentre condividi, Teams rimpicciolisce la finestra della riunione e Vox non vede più chi parla. La soluzione: OBS registra **i due monitor affiancati** in un'unica immagine larga il doppio, e Vox la divide da solo nei due schermi (da Vox 0.1.4).
+
+1. **File → Impostazioni → Video** (Settings → Video): **Risoluzione di base (tela)** (Base Canvas Resolution) **3840x1080** e **Risoluzione in uscita (scalata)** (Output Resolution) **3840x1080**. Scrivi i valori a mano se non sono nell'elenco. **OK**.
+2. La **Cattura schermo** del monitor con la riunione (punto 1 di questa sezione): tasto destro → **Trasforma → Modifica la trasformazione** (Transform → Edit Transform). **Posizione** (Position) **0** e **0**; **Tipo di riquadro di delimitazione** (Bounding Box Type) **Ridimensiona all'interno dei limiti** (Scale to inner bounds); **Dimensione del riquadro di delimitazione** (Bounding Box Size) **1920** e **1080**.
+3. Nel riquadro **Fonti** premi **+** → **Cattura schermo** e scegli **l'altro monitor**. Stessa finestra del punto 2, ma con **Posizione** **1920** e **0**.
+4. Nell'anteprima di OBS devi vedere i due monitor uno accanto all'altro, ciascuno a riempire metà dell'immagine, con la riunione **a sinistra**. Il riquadro di delimitazione fa stare ogni monitor nella sua metà anche se ha una risoluzione diversa (per esempio 2560x1440): Vox divide l'immagine in due metà uguali.
+5. Durante la call condividi il monitor di destra, oppure una finestra che sta lì. Sul monitor di sinistra tieni la finestra della riunione grande e con i riquadri dei partecipanti: se Teams la riduce a una miniatura quando inizi a condividere, riaprila e ingrandiscila.
+
+Nel `vox.log` del lavoro la riga «registrazione con 2 schermi affiancati» conferma che Vox ha diviso l'immagine. Il file pesa circa il doppio. Tutto quello che c'è sul secondo monitor finisce nella registrazione, anche quando non condividi: chiudi lì posta e chat private. Se hai un solo monitor, salta questa sezione.
+
 ### Consigli
 - **Cuffie con microfono**: con le casse del portatile la voce degli altri rientra un po' nel microfono. Vox lo regge (conta da dove viene la maggior parte dell'energia), ma con le cuffie la traccia 2 è più pulita.
 - **Teams a schermo**: tieni la finestra della riunione grande e non coperta da altre finestre, con i riquadri dei partecipanti visibili (vista Galleria, o la striscia dei riquadri durante una condivisione). Vox legge i nomi dai riquadri.
