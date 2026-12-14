@@ -68,6 +68,7 @@ ingeniotec_vox/
   docs/                composizione dei documenti, PDF con Word, impaginazione, guida all'esame
   profiles/            prompt e schemi JSON per tipo di documento (call_report, lesson_exam, lesson_generic)
 assets/                loghi e icona
+segnalazioni/          problemi trovati rileggendo i report, con causa nel codice e proposta
 build/                 build PyInstaller (build.ps1 → dist\Vox\), setup.exe (installer.ps1, vox_setup.iss), icona
 ```
 
