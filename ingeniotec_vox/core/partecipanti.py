@@ -43,8 +43,10 @@ def presente(name: str, people: list[str]) -> bool:
             continue
         if set(want) <= set(have) or set(have) <= set(want):
             return True
-        if _cut(p) and " ".join(want).startswith(" ".join(have)):
-            return True
+        if _cut(p):         # «Carlo Ros…», «Rossi Ca…»: parole intere più l'inizio di un'altra
+            rest = [w for w in want if w not in have[:-1]]
+            if set(have[:-1]) <= set(want) and any(w.startswith(have[-1]) for w in rest):
+                return True
         if len(want) > 1 and len(have) > 1 and SequenceMatcher(None, " ".join(sorted(want)), " ".join(sorted(have))).ratio() >= 0.9:
             return True
     return False

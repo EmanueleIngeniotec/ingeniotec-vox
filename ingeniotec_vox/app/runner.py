@@ -89,6 +89,8 @@ def job_args(record: dict, job_dir: Path, redo: str | None = None,
             args.append("--trascrizione")
         if o.get("chi_registra"):
             args.append("--chi-registra=" + o["chi_registra"])      # con «=»: può cominciare con «-»
+            if o.get("registrata_da_me"):
+                args.append("--registrata-da-me")
         if o.get("rubrica"):
             args.append("--rubrica=" + o["rubrica"])
     else:

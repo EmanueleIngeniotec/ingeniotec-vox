@@ -36,6 +36,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--model", help="cartella del modello faster-whisper")
     c.add_argument("--chi-registra", default="",
                    help="nome di chi registra (la sua voce si riconosce dalla traccia 2 del microfono)")
+    c.add_argument("--registrata-da-me", action="store_true",
+                   help="chi registra è davvero la persona indicata (risposta alla domanda della finestra)")
     c.add_argument("--rubrica", default="", help="rubrica del progetto: nome di quella salvata dalla finestra, "
                                                 "o percorso di un file .json")
     c.add_argument("--rifai", choices=list(pipeline_call.STEPS),
@@ -87,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             files = pipeline_call.run(a.video, a.out, a.nome, with_transcript=a.trascrizione,
                                       max_shots=a.max_schermate, block_minutes=a.blocco_min,
-                                      model=a.model, redo=a.rifai, recorder=a.chi_registra,
+                                      model=a.model, redo=a.rifai, recorder=a.chi_registra, mine=a.registrata_da_me,
                                       rubrica=a.rubrica)
     except claude.ClaudeLimitError as exc:
         return _fail(ERR_LIMITE, "limite", str(exc), crediti=exc.credits)

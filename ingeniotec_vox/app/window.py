@@ -604,8 +604,13 @@ class MainWindow(QMainWindow):
     def _resume_selected(self) -> None:
         d = self._selected_dir()
         rec = runner.read_record(d) if d else None
-        if rec and self._check_video(rec):
-            self.launch(d, rec, runner.job_args(rec, d))
+        if not rec or not self._check_video(rec):
+            return
+        # fermato prima di dare i nomi e mai chiesto (lavoro di una versione precedente)
+        if rec["tipo"] == "call" and not rec.get("opzioni", {}).get("registrata_da_me") \
+                and not (d / "_lavoro" / "nomi.json").is_file() and not self._recorded_by_me(rec):
+            return
+        self.launch(d, rec, runner.job_args(rec, d))
 
     def _redo_selected(self) -> None:
         d = self._selected_dir()
@@ -614,7 +619,8 @@ class MainWindow(QMainWindow):
             return
         if QMessageBox.question(self, "Rifai da capo",
                                 "Rifare tutto il lavoro, trascrizione compresa? I documenti attuali "
-                                "verranno sostituiti.") == QMessageBox.Yes:
+                                "verranno sostituiti.") == QMessageBox.Yes \
+                and (rec["tipo"] != "call" or self._recorded_by_me(rec)):
             self.launch(d, rec, runner.job_args(rec, d, redo="trascrizione"))
 
     def correct_names(self, d: Path | None) -> None:
@@ -652,7 +658,7 @@ class MainWindow(QMainWindow):
         """Finché Vox non conosce la voce di chi usa il PC, chiede se la registrazione è sua: il nome in «Chi
         registra» resta scritto, ma la call può averla registrata un collega. False: l'utente annulla."""
         from ..core import diarize, ingresso
-        name = rec["opzioni"].get("chi_registra", "")
+        name = rec.get("opzioni", {}).get("chi_registra", "")
         try:
             with ingresso.open_media(Path(rec["video"])) as c:
                 tracks = len(c.streams.audio)
@@ -671,6 +677,7 @@ class MainWindow(QMainWindow):
         other = box.addButton("No, un'altra persona", QMessageBox.DestructiveRole)
         box.addButton("Annulla", QMessageBox.RejectRole)
         box.exec()
+        rec["opzioni"]["registrata_da_me"] = box.clickedButton() is yes
         if box.clickedButton() is other:
             rec["opzioni"]["chi_registra"] = ""
         return box.clickedButton() in (yes, other)
@@ -733,6 +740,8 @@ class MainWindow(QMainWindow):
                 late = fixed.is_file() and rep.is_file() and fixed.stat().st_mtime > rep.stat().st_mtime
                 runner.write_record(d, richiesto="blocchi" if late else "")
         before = ((old or {}).get("opzioni") or {}).get("chi_registra")
+        if rec["tipo"] == "call" and before == rec["opzioni"]["chi_registra"]:
+            rec["opzioni"]["registrata_da_me"] = bool(old["opzioni"].get("registrata_da_me")) if old else False
         if rec["tipo"] == "call" and (not old or redo or before != rec["opzioni"]["chi_registra"]) \
                 and not self._recorded_by_me(rec):
             return

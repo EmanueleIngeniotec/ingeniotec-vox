@@ -235,15 +235,17 @@ def test_chiede_chi_ha_registrato() -> None:
     w.rb_call.setChecked(True)
     w.video.setText(str(v))
     w.recorder.setText("Persona Nuova")
-    started = []
-    w.launch = lambda d, r, a: started.append(r["opzioni"]["chi_registra"])
+    started, args = [], []
+    w.launch = lambda d, r, a: (started.append(r["opzioni"]["chi_registra"]), args.append(a))
     for button, want in (("Sì", ["Persona Nuova"]), ("No, un'altra persona", [""]), ("Annulla", [])):
         started.clear()
+        args.clear()
         answer(button)
         w.start_new()
         assert started == want, (button, started)
+        assert all(("--registrata-da-me" in a) == (button == "Sì") for a in args), args
     from ingeniotec_vox.core import diarize
-    diarize.save_print("Persona Nuova", [1.0, 0.0], 90)
+    diarize.save_print("Nuova Persona", [1.0, 0.0], 90)      # stesso nome, scritto al contrario
     started.clear()
     w.start_new()
     assert started == ["Persona Nuova"], "voce già nota: non si chiede più"

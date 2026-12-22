@@ -188,11 +188,17 @@ def not_separate(mic: dict) -> bool:
     return not mic.get("chi_registra") and not mic.get("usata") and (mic.get("tracce", 1) < 2 or bool(mic.get("motivo")))
 
 
+NON_VISTO = "non si legge; è il nome scritto in «Chi registra», la sua presenza non è confermata"
+
+
 def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict, context: str,
                      names: str, frame_list: str, recorder: str = "",
-                     book: dict | None = None) -> float | None:
+                     book: dict | None = None, voice: str = "", mine: bool = False) -> float | None:
     """Fasi voci e nomi. Scrive `persona` in ogni segmento di `tr`; restituisce la quota del
-    parlato attribuita (None se le voci non si possono separare su questo PC)."""
+    parlato attribuita (None se le voci non si possono separare su questo PC). `voice`: il nome scritto in
+    «Chi registra», con cui si salva la sua voce (`recorder` può essere completato dalla rubrica);
+    `mine`: l'utente ha risposto che la registrazione è sua."""
+    voice = voice or recorder
     if not diarize.available():
         job.log("Voci non separate: manca sherpa-onnx o il modello in models\\diarizzazione "
                 "(attribuzione dal solo contenuto)")
@@ -210,7 +216,7 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
             if f - last["f"] >= 0.25:
                 last["f"] = f
                 job.log(f"  impronte delle voci {f:.0%}")
-        saved = diarize.load_print(recorder) if recorder else None
+        saved = diarize.load_print(voice) if recorder else None
         res, emb = diarize.diarize(video, tr["segments"], progress=prog, saved_print=saved, lights=lights)
         np.save(job.path("voci_impronte.npy"), emb)
         # i segmenti divisi ai cambi di voce sostituiscono quelli di Whisper: gli indici di
@@ -260,9 +266,9 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
         p = job.path("voci_impronte.npy")
         emb = np.load(p) if p.is_file() else np.zeros((0, 1), np.float32)
         shown = [x["nome"] for x in part["partecipanti"]]
-        saved = diarize.load_print(recorder) if recorder else None
+        saved = diarize.load_print(voice) if recorder else None
         mic = voci.setdefault("microfono", {})
-        mic["dubbio"] = diarize.recorder_doubt(voci, emb, recorder, shown, saved)
+        mic["dubbio"] = diarize.recorder_doubt(voci, emb, recorder, shown, saved, mine)
         answer = ask(job, prof, "nomi", "nomi", {
             "contesto": context, "partecipanti": names, "video": part["descrizione_video"],
             "voci": voice_list(voci, evid, tr["segments"], recorder), "fotogrammi": frame_list,
@@ -272,18 +278,20 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
         def resolve():
             return diarize.resolve_names(voci, emb, evid, answer, len(tr["segments"]), recorder, scan=riq)
         res = resolve()
-        if saved is None and not mic["dubbio"]:
+        match = diarize.print_match(voci, emb, saved)
+        if match < diarize.PRINT_ALONE and not mic["dubbio"]:
             mic["dubbio"] = diarize.same_name_elsewhere(voci, emb, res["voci"], recorder)
             res = resolve() if mic["dubbio"] else res
         # la voce si impara solo quando è provato che è la sua
         note = ""
-        if recorder and mic.get("usata") and mic.get("chi_registra") and not mic.get("incerta") and not mic["dubbio"]:
+        if recorder and mic.get("usata") and mic.get("chi_registra") and not mic.get("incerta") and not mic["dubbio"] \
+                and (saved is None or match >= diarize.PRINT_ALONE):
             secs = next((v["secondi"] for v in voci["voci"] if v["id"] == mic["chi_registra"]), 0.0)
             vec = diarize.voice_print(voci, emb, mic["chi_registra"])
             if secs < diarize.PRINT_SECONDS:
                 note = f"non aggiornata: solo {secs:.0f} s di voce (servono {diarize.PRINT_SECONDS:.0f} s)"
             elif vec is not None:
-                note = f"aggiornata ({diarize.save_print(recorder, vec, secs, call_id(video))} call)"
+                note = f"aggiornata ({diarize.save_print(voice, vec, secs, call_id(video))} call)"
         return {**res, "risposta": answer, "dubbio_chi_registra": mic["dubbio"], "impronta": note}
 
     nomi = job.step("nomi.json", "Nomi delle voci", do_nomi)
@@ -356,13 +364,14 @@ def ask(job: Job, prof: Profile, step: str, label: str, values: dict,
 def run(video: Path, out_root: Path, nome: str | None = None, *, with_transcript: bool = False,
         max_shots: int = 12, block_minutes: float = 20, workers: int = 3,
         model: str | None = None, redo: str | None = None, recorder: str = "", rubrica: str = "",
-        echo=print) -> list[Path]:
+        mine: bool = False, echo=print) -> list[Path]:
     video = Path(video).resolve()
     job = Job(Path(out_root) / (nome or default_name(video)), echo=echo, steps=STEPS)
     before = job.load(RECORD) if job.has(RECORD) else {}
     job.record(tipo="call", video=str(video), esito="in corso", aggiornato=now(),
                opzioni={"trascrizione": with_transcript, "max_schermate": max_shots,
-                        "blocco_min": block_minutes, "chi_registra": recorder, "rubrica": rubrica})
+                        "blocco_min": block_minutes, "chi_registra": recorder, "rubrica": rubrica,
+                        "registrata_da_me": mine})
 
     def go():
         todo = asked(before, redo, STEPS)
@@ -377,7 +386,7 @@ def run(video: Path, out_root: Path, nome: str | None = None, *, with_transcript
         prepare(job, video, step, before, STEPS)
         book = load_book(job, rubrica)
         return _run(job, video, with_transcript, max_shots, block_minutes, workers, model,
-                    recorder.strip(), book)
+                    recorder.strip(), book, mine)
     return guarded(job, go)
 
 
@@ -509,7 +518,8 @@ def log_audio(job: Job, tr: dict) -> None:
 
 
 def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_minutes: float,
-         workers: int, model: str | None, recorder: str = "", book: dict = rub.VUOTA) -> list[Path]:
+         workers: int, model: str | None, recorder: str = "", book: dict = rub.VUOTA,
+         mine: bool = False) -> list[Path]:
     log_setup(job)
     job.log(f"Report di call da {video}")
     meta = call_meta(video)
@@ -550,7 +560,7 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
     meta["piattaforma"] = part["piattaforma"].split("(")[0].strip(" ,;.")[:40]     # a volte aggiunge una spiegazione
     shown = [p["nome"] for p in part["partecipanti"]]
     labels = shown + [recorder]
-    recorder = rub.completo(recorder, book, labels)
+    typed, recorder = recorder, rub.completo(recorder, book, labels)
     people = list(dict.fromkeys(rub.completo(n, book, labels) for n in shown))
     if recorder and recorder.casefold() not in {n.casefold() for n in people}:
         people.append(recorder)
@@ -558,7 +568,7 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
     # con ciò che si è visto nei riquadri (logo, sfondo): da lì può venire l'azienda
     notes = {rub.completo(p["nome"], book, labels): p["note"] for p in part["partecipanti"] if p["note"].strip()}
     if recorder and not partecipanti.presente(recorder, shown):
-        notes[recorder] = "non si legge; è il nome scritto in «Chi registra», la sua presenza non è confermata"
+        notes[recorder] = NON_VISTO
     names_notes = "; ".join(n + (f" [nel video: {notes[n]}]" if n in notes else "") for n in people) or names
     book_text = rub.testo(book)
     context = (f"registrazione «{video.name}» del {meta['data']}" + (f" ore {meta['ora']}" if meta["ora"] else "")
@@ -567,7 +577,10 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
                + (f", finestra «{part['titolo_finestra']}»" if part["titolo_finestra"] else ""))
 
     # 4. voci e nomi (chi parla in ogni segmento)
-    copertura = voices_and_names(job, prof, video, tr, part, context, names, frame_list, recorder, book)
+    copertura = voices_and_names(job, prof, video, tr, part, context, names, frame_list, recorder, book,
+                                 voice=typed, mine=mine)
+    if any(s.get("persona") == recorder and not s.get("persona_incerta") for s in tr["segments"]):
+        names_notes = names_notes.replace(f" [nel video: {NON_VISTO}]", "")
     attribuzione = ATTRIBUZIONE_TESTO if copertura is None else ATTRIBUZIONE_VOCI
     # chi parla con un nome sicuro è presente anche se non era nell'elenco letto dai riquadri
     late = [n for n in dict.fromkeys(s.get("persona", "") for s in tr["segments"] if not s.get("persona_incerta"))
@@ -710,11 +723,15 @@ def check_report(job: Job, prof: Profile, rep: dict, tr: dict, context: str, nam
         for item in STEPS["schermate"]:
             _remove(job.path(item))
 
+    spoken = re.sub(r"[\W_]+", "", verifica._plain(" ".join(s["text"] for s in tr["segments"])))
+
     def line(k: str, v: str) -> str:
+        codes = [c for c in sorted(verifica.codici(re.sub(r"\d+:\d\d:\d\d", " ", v))) if c not in spoken]
         odd = verifica.non_dette(v, tr["segments"])
         point = verifica.indicato(v, tr["segments"])
         return (f"- [{k}] {v}" + (f" [non detto vicino a questo minuto: {', '.join(odd)}]" if odd else "")
-                + (f" [a {point} chi parla indica lo schermo senza dire quale area]" if point else ""))
+                + (f" [a {point} chi parla indica lo schermo senza dire quale area]" if point else "")
+                + (f" [sigla mai detta così: {', '.join(c.upper() for c in codes)}]" if codes else ""))
     try:
         res = job.step("verifica.json", "Verifica del report sulla trascrizione",
                        lambda: ask(job, prof, "verifica", "verifica", {

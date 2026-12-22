@@ -94,6 +94,7 @@ def test_i_dati_del_file_valgono_piu_del_titolo() -> None:
         assert q.quando(Path("VID-20260618-WA0004.mp4")).nota == q.WHATSAPP
         q._dal_file = lambda p: (real.giorno, q.Quando(real.giorno, False, q.FILE))
         assert q.quando(Path("SAL del 17-09-2026.mp4")).nota == q.NOME
+        assert q.quando(Path("ScreenRecording_03-04-2026 08-17-00_1.mp4")).nota == q.NOME, "mese e giorno invertiti"
     finally:
         q._dal_file = old
 

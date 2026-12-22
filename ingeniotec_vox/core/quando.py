@@ -153,7 +153,7 @@ def quando(path: Path) -> Quando:
         return found
     if from_file and from_file.ora and not _marca(path.stem, created):
         return from_file        # OBS o telefono, file rinominato: i dati nel file valgono più di «SAL del 15-10»
-    if created and found and not found.nota and not found.ora and created.date() != found.giorno.date():
+    if created and found and (found.nota == ORA or not found.nota and not found.ora) and created.date() != found.giorno.date():
         found.nota = NOME       # il file dice un altro giorno
     found = found or parent or from_file
     if found:

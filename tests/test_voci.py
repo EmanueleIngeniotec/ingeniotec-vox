@@ -96,10 +96,15 @@ def recorded(saved=None, shown=("Persona A", "Persona B"), other="Persona B", re
 def test_registrazione_di_un_collega() -> None:
     """Il nome in «Chi registra» resta scritto: vale solo se la voce è la sua o se lui è in riunione."""
     mine, stranger = np.array([1, 0, 0], np.float32), np.array([0, 0, 1], np.float32)
+    alike = np.array([.7, 0, .714], np.float32)         # voce di un'altra persona, un po' simile (0,70)
     why, r = recorded()
     assert not why and not any(r["incerti"]), "primo uso, il nome si legge nella riunione"
     assert not recorded(saved=mine, shown=())[0], "voce già nota: basta quella"
-    for kw in ({"shown": ("Persona B",)}, {"shown": ()}, {"saved": stranger}, {"other": "Persona A"},
+    assert not recorded(saved=alike)[0], "somiglianza media, ma il nome si legge"
+    assert not recorded(saved=mine, da_impronta=1.0, usata=False)[0], "una traccia: voce e nome"
+    assert recorded(saved=mine, shown=(), da_impronta=1.0, usata=False)[0], "una traccia: la voce da sola non basta"
+    for kw in ({"saved": alike, "shown": ("Persona B",)}, {"saved": alike, "da_impronta": .7, "usata": False},
+               {"saved": alike, "other": "Persona A"}, {"shown": ("Persona B",)}, {"shown": ()}, {"saved": stranger}, {"other": "Persona A"},
                {"da_impronta": 0.9, "usata": False}):
         why, r = recorded(**kw)
         assert why and r["voci"]["V1"]["incerta"] and r["incerti"][0], (kw, r)
@@ -110,9 +115,9 @@ def test_registrazione_di_un_collega() -> None:
 def test_nome_presente() -> None:
     from ingeniotec_vox.core.partecipanti import presente
     for name, people in (("Carlo Rossi", ["ROSSI Carlo"]), ("Carlo", ["Carlo Rossi"]), ("Carlo Rossi", ["Carlo"]),
-                         ("Carlo Rossi", ["Carlo Ros…"]), ("Niccolò Neri", ["Nicolo Neri"])):
+                         ("Carlo Rossi", ["Carlo Ros…"]), ("Carlo Rossi", ["Rossi Ca…"]), ("Niccolò Neri", ["Nicolo Neri"])):
         assert presente(name, people), (name, people)
-    for name, people in (("Carlo Rossi", ["Paolo Rossi", "Anna Verdi"]), ("Carlo Rossi", []), ("", ["Anna"])):
+    for name, people in (("Carlo Rossi", ["Paolo Rossi", "Anna Verdi"]), ("Carlo Rossi", []), ("", ["Anna"]), ("Carlo Rossi", ["Rossi Pa…"])):
         assert not presente(name, people), (name, people)
 
 

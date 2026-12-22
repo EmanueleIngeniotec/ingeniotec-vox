@@ -31,7 +31,7 @@ from pathlib import Path
 
 from .ingresso import (SAMPLE_RATE, SPARSE_KEYS, key_frames, key_interval, keys_decode, mic_pair, open_media, picture,
                        speech_audio, time_origin, video_stream)
-from .partecipanti import presente
+from .partecipanti import chiave, presente
 
 MODEL_DIRNAME = "diarizzazione"
 EMBEDDING_MODEL = "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
@@ -56,6 +56,7 @@ LIT_MINE, LIT_OTHERS = 0.4, 0.6     # quota di fotogrammi con un riquadro eviden
 LOUD_GAP = 4.0          # dB: di tanto chi registra deve superare gli altri nel microfono per essere certo
 PRINT_MIN = 0.40        # somiglianza minima con l'impronta salvata di chi registra …
 PRINT_SURE = 0.60       # … e per dare per certo che una voce sia la sua (di solito 0,85-0,98; un altro fino a 0,58)
+PRINT_ALONE = 0.80      # … e perché la voce basti da sola (due persone diverse arrivano a 0,65, la sua sta sopra 0,85)
 PRINT_MARGIN = 0.10     # … e vantaggio sulla seconda voce per contare
 PRINT_FILE = "impronte.json"
 PRINT_KEEP = 10         # l'impronta salvata è la media delle ultime ~10 call
@@ -355,20 +356,34 @@ def _prints_file() -> Path:
     return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Ingeniotec Vox" / PRINT_FILE
 
 
-def load_print(name: str):
-    """Impronta salvata della voce di `name` (chi registra), o None."""
+def _prints() -> dict:
     import json
-
-    import numpy as np
 
     try:
         data = json.loads(_prints_file().read_text("utf-8"))
-        p = data[name.strip().casefold()]
-        if p.get("chiamate", 0) <= 1 and "secondi" not in p:
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _print_key(data: dict, name: str) -> str | None:
+    """La voce salvata di `name`, comunque sia scritto («Rossi Carlo», «Carlo Rossi»)."""
+    want = chiave(name)
+    return next((k for k in data if want and chiave(k) == want), None)
+
+
+def load_print(name: str):
+    """Impronta salvata della voce di `name` (chi registra), o None."""
+    import numpy as np
+
+    data = _prints()
+    p = data.get(_print_key(data, name))
+    try:
+        if p["chiamate"] <= 1 and "secondi" not in p:
             return None     # una sola call prima della 0.1.3: forse pochi secondi di voce
         if p.get("modello") == EMBEDDING_MODEL:
             return np.array(p["impronta"], np.float32)
-    except (OSError, ValueError, KeyError, TypeError):
+    except (KeyError, TypeError, ValueError):
         pass
     return None
 
@@ -377,36 +392,47 @@ def forget_print(name: str) -> bool:
     """Cancella l'impronta salvata di `name` (registrazioni di un altro elaborate per sbaglio come proprie)."""
     import json
 
-    f = _prints_file()
-    try:
-        data = json.loads(f.read_text("utf-8"))
-        del data[name.strip().casefold()]
-    except (OSError, ValueError, KeyError, TypeError):
+    data = _prints()
+    key = _print_key(data, name)
+    if key is None:
         return False
-    f.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
+    del data[key]
+    _prints_file().write_text(json.dumps(data, ensure_ascii=False), "utf-8")
     return True
 
 
-def recorder_doubt(diar: dict, emb, recorder: str, shown: list[str], saved=None) -> str:
+def recorder_doubt(diar: dict, emb, recorder: str, shown: list[str], saved=None, mine: bool = False) -> str:
     """Perché non è certo che la voce del microfono sia di `recorder` («» se è provato).
 
     Il nome in «Chi registra» resta scritto nella finestra da una call all'altra, ma la registrazione può
     averla fatta un collega: le sue parole uscirebbero con il nome sbagliato. Lo provano la voce, se Vox la
-    conosce già, oppure il nome visto tra i partecipanti."""
+    conosce già e la somiglianza è netta, oppure il nome visto tra i partecipanti, o la risposta alla domanda
+    «Chi ha registrato?» (`mine`). Con una sola traccia servono sia la voce sia il nome."""
     mic = diar.get("microfono", {})
     vid = mic.get("chi_registra")
     if not recorder.strip() or not vid:
         return ""
     vec = voice_print(diar, emb, vid)
+    seen = presente(recorder, shown)
+    unseen = f"non è provato che abbia registrato {recorder}: il suo nome non si legge nella riunione"
     if saved is not None and vec is not None:
-        if float(vec @ saved) >= PRINT_SURE:
-            return ""
-        return f"la voce di chi ha registrato non somiglia a quella di {recorder} nelle call precedenti"
+        alike = float(vec @ saved)
+        if alike < PRINT_SURE:
+            return f"la voce di chi ha registrato non somiglia a quella di {recorder} nelle call precedenti"
+        if mic.get("da_impronta"):
+            return "" if alike >= PRINT_ALONE and seen else unseen if not seen else \
+                f"non è provato che questa sia la voce di {recorder}"
+        return "" if alike >= PRINT_ALONE or seen else unseen
     if mic.get("da_impronta"):
         return f"non è provato che abbia registrato {recorder}"
-    if not presente(recorder, shown):
-        return f"non è provato che abbia registrato {recorder}: il suo nome non si legge nella riunione"
-    return ""
+    return "" if seen or mine else unseen
+
+
+def print_match(diar: dict, emb, saved) -> float:
+    """Somiglianza della voce di chi registra con quella salvata (0 se una delle due manca)."""
+    vid = diar.get("microfono", {}).get("chi_registra")
+    vec = voice_print(diar, emb, vid) if vid and saved is not None else None
+    return float(vec @ saved) if vec is not None else 0.0
 
 
 def same_name_elsewhere(diar: dict, emb, voci: dict, recorder: str) -> str:
@@ -435,11 +461,8 @@ def save_print(name: str, vec, seconds: float = 0.0, call: str = "") -> int:
     import numpy as np
 
     f = _prints_file()
-    try:
-        data = json.loads(f.read_text("utf-8"))
-    except (OSError, ValueError):
-        data = {}
-    key = name.strip().casefold()
+    data = _prints()
+    key = _print_key(data, name) or name.strip().casefold()
     old = data.get(key, {})
     n = old.get("chiamate", 0) if old.get("modello") == EMBEDDING_MODEL else 0
     if n == 1 and "secondi" not in old:
@@ -750,7 +773,7 @@ def diarize(audio: Path, segments: list[dict], threshold: float = THRESHOLD,
         # una sola traccia: chi registra si può riconoscere solo dall'impronta delle call precedenti
         sims = sorted(((float(_centroid(emb[labels == lab], weights[labels == lab]) @ saved_print), lab)
                        for lab in order if talk[lab] >= MIN_VOICE), reverse=True)
-        if sims and sims[0][0] >= PRINT_SURE and (len(sims) < 2 or sims[0][0] - sims[1][0] >= PRINT_MARGIN):
+        if sims and sims[0][0] >= PRINT_ALONE and (len(sims) < 2 or sims[0][0] - sims[1][0] >= PRINT_MARGIN):
             for v in voci:
                 if v["id"] == name[sims[0][1]]:
                     v["chi_registra"] = True
