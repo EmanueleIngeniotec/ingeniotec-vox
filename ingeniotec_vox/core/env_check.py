@@ -6,6 +6,7 @@ pensato per un utente non tecnico.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -17,6 +18,7 @@ from . import cuda_dll
 
 MIN_FREE_GB = 10
 CLAUDE_MAX_DAYS = 45        # Claude Code installato da più tempo: si propone di aggiornarlo
+CLAUDE_RETRY_DAYS = 7       # … o da questi, se all'ultimo tentativo WinGet non aveva ancora la versione nuova
 UPDATE_CHECK = "Aggiornamento di Claude"
 CREATE_NO_WINDOW = 0x08000000
 
@@ -77,7 +79,18 @@ def claude_exe() -> str | None:
     p = Path(os.environ.get("USERPROFILE", Path.home())) / ".local" / "bin" / "claude.exe"
     if exe and p.exists() and Path(exe) != p and not _answers(exe):
         return str(p)       # copia rovinata nel PATH, reinstallata da «Installa e collega Claude»
-    return exe or (str(p) if p.exists() else None)
+    return _native(exe) if exe else (str(p) if p.exists() else None)
+
+
+def _native(exe: str) -> str:
+    """Installazione da npm: `claude.cmd` passa da cmd.exe, che tronca gli argomenti e non si riesce a
+    fermare. Si usa il programma vero che sta nel pacchetto."""
+    p = Path(exe)
+    if p.suffix.lower() in (".cmd", ".ps1", ""):
+        real = p.parent / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+        if real.is_file():
+            return str(real)
+    return exe
 
 
 @lru_cache(maxsize=4)
@@ -120,10 +133,23 @@ def claude_age_days(exe: str | None = None) -> float | None:
     return max(0.0, (time.time() - max(times)) / 86400) if times else None
 
 
+def _behind() -> bool:
+    """All'ultimo «Aggiorna Claude» era uscita una versione più nuova di quella che si è potuta installare:
+    nel file, seconda riga, la versione pubblicata."""
+    try:
+        have, *latest = _update_stamp().read_text("utf-8-sig").split()
+    except (OSError, ValueError):
+        return False
+
+    def num(v):
+        return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
+    return bool(latest) and num(latest[0]) > num(have)
+
+
 def check_claude_update() -> Check | None:
     """Avviso non bloccante, per utenti non tecnici, se Claude Code non si aggiorna da molto."""
     age = claude_age_days()
-    if age is None or age <= CLAUDE_MAX_DAYS:
+    if age is None or age <= (CLAUDE_RETRY_DAYS if _behind() else CLAUDE_MAX_DAYS):
         return None
     return Check(UPDATE_CHECK, False,
                  "<b>Claude va aggiornato.</b> Vox scrive i report con Claude, un programma a parte che "

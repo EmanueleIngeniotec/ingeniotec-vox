@@ -145,7 +145,8 @@ def _run(job, video, prof, exam, meta, corso, numero, guida, docente, max_shots,
     log_setup(job)
     job.log(f"Dispense della lezione {numero or ''} da {video} (profilo {prof.name})".replace("  ", " "))
     base = {"corso": corso or "non indicato",
-            "lezione": f"Lezione {numero} del {meta['data']}" if numero else f"Lezione del {meta['data']}"}
+            "lezione": (f"Lezione {numero} del {meta['data']}" if numero else f"Lezione del {meta['data']}")
+            + (f" ({meta['nota_data']})" if meta["nota_data"] else "")}
 
     # 1. trascrizione
     state = {"last": 0.0}

@@ -29,20 +29,23 @@ import os
 import sys
 from pathlib import Path
 
-from .ingresso import (SAMPLE_RATE, SPARSE_KEYS, key_frames, key_interval, open_media, picture, speech_audio,
-                       time_origin, video_stream)
+from .ingresso import (SAMPLE_RATE, SPARSE_KEYS, key_frames, key_interval, mic_pair, open_media, picture,
+                       speech_audio, time_origin, video_stream)
 
 MODEL_DIRNAME = "diarizzazione"
 EMBEDDING_MODEL = "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
 
 UNIT_SECONDS = 3.0      # lunghezza indicativa di un pezzo di parlato
 PAUSE = 0.35            # s di silenzio tra due parole: possibile cambio di chi parla
-MIN_TURN = 1.5          # un turno più corto dentro un segmento non si stacca (un «sì» sovrapposto)
+MIN_PIECE = 1.5         # s: a una pausa si taglia solo se il pezzo dura almeno così
+MIN_TURN = 1.0          # un turno più corto dentro un segmento non si stacca (un «sì» sovrapposto)
 MIN_UNIT = 1.0          # pezzi più corti si allargano attorno al centro
 THRESHOLD = 0.60        # somiglianza (coseno) minima per unire due gruppi
 MIN_VOICE = 8.0         # secondi: sotto, una voce si unisce alla più simile …
 MERGE_SMALL = 0.35      # … se la somiglianza è almeno questa, altrimenti resta a sé
-MIC_SHARE = 0.5         # quota dell'energia di un pezzo che viene dal microfono: da qui parla chi registra
+MIC_SHARE = 0.5         # quota di un pezzo (tempo o energia) che viene dal microfono: da qui parla chi registra
+MIC_DOUBT = (0.2, 0.15) # quota del tempo e dell'energia da cui chi parla resta in dubbio («?»)
+DOUBT = "V?"            # voce dei pezzi in dubbio: non è una persona, non prende mai un nome
 MIC_MAX = 0.9           # se il microfono domina quasi tutto il parlato, la traccia 2 non è il solo microfono
 LOUD_GAP = 4.0          # dB: di tanto chi registra deve superare gli altri nel microfono per essere certo
 PRINT_MIN = 0.40        # somiglianza minima con l'impronta salvata di chi registra …
@@ -74,7 +77,8 @@ SAMPLES_PER_VOICE = 8
 WHOLE_SAMPLES = 6       # fotogrammi interi per una voce senza riquadri riconosciuti
 WHOLE_WIDTH = 1560      # px: larghezza a cui Claude vede l'immagine senza ridurla
 MIN_AGREE = 2           # campioni concordi per dare per certo il nome di una voce
-MIX_MARGIN = 0.06       # voce mista: vantaggio minimo della persona più simile sulla seconda
+APART = 5.0             # s: due campioni più vicini di così sono lo stesso momento, non due conferme
+MIX_MARGIN = 0.10       # voce mista: vantaggio minimo della persona più simile sulla seconda
 MIX_MIN = 1.5           # s: un pezzo più corto di una voce mista non decide da solo
 PURE = 0.75             # quota dei campioni con lo stesso nome per dare il nome a tutta la voce
 
@@ -110,7 +114,7 @@ def _word_units(i: int, words: list) -> list[tuple[int, float, float]]:
     for k in range(len(words)):
         length = words[k][1] - words[a][0]
         pause = words[k + 1][0] - words[k][1] if k + 1 < len(words) else 9.0
-        if k + 1 == len(words) or length >= UNIT_SECONDS or (pause >= PAUSE and length >= MIN_TURN):
+        if k + 1 == len(words) or length >= UNIT_SECONDS or (pause >= PAUSE and length >= MIN_PIECE):
             out.append((i, words[a][0], max(words[k][1], words[a][0] + 0.05)))
             a = k + 1
     # coda troppo corta: si unisce al pezzo prima, se non c'è una pausa in mezzo
@@ -189,6 +193,45 @@ def mic_shares(mix, mic, units, hop: int = 160):
     e_mix, _ = _unit_energy(mix, units, hop)
     e_mic, _ = _unit_energy(mic, units, hop)
     return np.where(e_mix > 1e-9, np.minimum(e_mic / np.maximum(e_mix, 1e-9), 2.0), 0.0)
+
+
+def mic_verdict(mix, mic, units, hop: int = 1600):
+    """Per ogni pezzo: 1 parla chi è al microfono, 0 parlano gli altri, 0.5 non si sa.
+
+    La sola energia del pezzo sbaglia quando le voci si toccano: il microfono è spesso 15 dB sotto l'audio
+    della riunione, e mezzo secondo di un altro copre tre secondi di chi registra. Si contano quindi i
+    decimi di secondo in cui il microfono è attivo e domina; l'energia resta come seconda prova."""
+    import numpy as np
+
+    n = min(len(mix), len(mic)) // hop
+
+    def power(x):
+        return (x[:n * hop].reshape(n, hop).astype(np.float32) ** 2).mean(axis=1)
+
+    def db(e):
+        return 10 * np.log10(e + 1e-12)
+    e_mix, e_mic = power(mix), power(mic)
+    d_mix, d_mic, d_desk = db(e_mix), db(e_mic), db(np.maximum(e_mix - e_mic, 0))
+    # quando il microfono è «attivo»: fondo e voce si misurano solo dove gli altri tacciono, altrimenti
+    # l'eco delle casse passerebbe per voce
+    quiet = d_mic[d_desk < max(-60.0, float(np.percentile(d_desk, 95)) - 35)]
+    if len(quiet) >= 50:
+        on = max(float(np.percentile(quiet, 15)) + 6, float(np.percentile(quiet, 98)) - 25, -60.0)
+    else:
+        on = max(float(np.percentile(d_mic, 98)) - 25, -60.0)
+    mine = (d_mic > on) & (e_mic >= 0.5 * e_mix)
+    voice = mine | (d_mix > max(float(np.percentile(d_mix, 95)) - 30, -60.0))
+    energy = mic_shares(mix, mic, units)
+    out = np.zeros(len(units))
+    for k, (_, u0, u1) in enumerate(units):
+        a = min(int(u0 * SAMPLE_RATE / hop), max(n - 1, 0))
+        b = max(a + 1, min(int(np.ceil(u1 * SAMPLE_RATE / hop)), n))
+        r = mine[a:b].sum() / max(int(voice[a:b].sum()), 1)
+        if r >= MIC_SHARE or energy[k] >= MIC_SHARE:
+            out[k] = 1
+        elif r >= MIC_DOUBT[0] or energy[k] >= MIC_DOUBT[1]:
+            out[k] = 0.5
+    return out
 
 
 def mic_levels(mic, units, hop: int = 160):
@@ -437,21 +480,25 @@ def diarize(audio: Path, segments: list[dict], threshold: float = THRESHOLD,
 
     # persone nella stanza di chi registra: pezzi in cui parla soprattutto il microfono (traccia 2)
     is_mic = np.zeros(len(units), bool)
+    unsure = np.zeros(len(units), bool)
     if mic is not None:
-        share = mic_shares(samples, mic, units)
-        level = mic_levels(mic, units)
-        is_mic = share >= MIC_SHARE
+        mix0, mic0 = mic_pair(audio)
+        verdict = mic_verdict(mix0, mic0, units)
+        level = mic_levels(mic0, units)
+        is_mic, unsure = verdict == 1, verdict == 0.5
         q = float(weights[is_mic].sum() / weights.sum())
         mic_info["quota"] = round(q, 3)
         if q > MIC_MAX:
             mic_info["motivo"] = ("la traccia 2 non è il solo microfono (contiene quasi tutto il "
                                   "parlato): ignorata")
-            is_mic[:] = False
+            is_mic[:] = unsure[:] = False
         else:
             mic_info["usata"] = True
 
-    labels = np.zeros(len(units), int)
-    rest = np.where(~is_mic)[0]
+    if unsure.all():
+        unsure[:] = False
+    labels = np.full(len(units), -1)            # −1: in dubbio tra chi registra e gli altri
+    rest = np.where(~is_mic & ~unsure)[0]
     if len(rest):
         labels[rest] = _cluster(emb[rest], weights[rest], threshold)
     mic_labs: set = set()
@@ -484,12 +531,19 @@ def diarize(audio: Path, segments: list[dict], threshold: float = THRESHOLD,
     talk: dict = {}
     for lab, wt in zip(labels, weights):
         talk[lab] = talk.get(lab, 0.0) + float(wt)
-    order = sorted(talk, key=talk.get, reverse=True)
-    name = {lab: f"V{k + 1}" for k, lab in enumerate(order)}
+    order = sorted((x for x in talk if x >= 0), key=talk.get, reverse=True)
+    name = {-1: DOUBT, **{lab: f"V{k + 1}" for k, lab in enumerate(order)}}
+    if -1 in talk:
+        mic_info["in_dubbio"] = round(talk[-1], 1)
     pezzi = [[round(u0, 2), round(u1, 2), name[lab], i] for (i, u0, u1), lab in zip(units, labels)]
     segments, pezzi = split_turns(segments, pezzi)
-    seg_out = [{"voce": s["etichetta"], "quota": s["quota"]}
-               for s in _by_segment(pezzi, len(segments))]
+    voices = [{p[2] for p in pezzi if p[3] == i} for i in range(len(segments))] if any(
+        s.get("incerto") == "ripetizioni" for s in segments) else None
+    seg_out = [{"voce": s["etichetta"], "quota": s["quota"],
+                # frase con ripetizioni, non divisibile, detta da più persone: il nome non è certo
+                **({"misto": True} if voices and segments[i].get("incerto") == "ripetizioni"
+                   and len(voices[i]) > 1 else {})}
+               for i, s in enumerate(_by_segment(pezzi, len(segments)))]
 
     voci = []
     for lab in order:
@@ -566,6 +620,7 @@ def resolve_names(diar: dict, emb, evid: dict, answer: dict, n_seg: int, recorde
     for v in diar["voci"]:
         vid = v["id"]
         names = [n for vv, n, _ in labelled if vv == vid]
+        when = sorted((pezzi[k][0], n) for vv, n, k in labelled if vv == vid)
         cl = by_id.get(vid, {})
         info = {"secondi": v["secondi"], "campioni": len(evid.get(vid, {}).get("campioni", [])),
                 "etichettati": len(names), "motivo": cl.get("motivo", "")}
@@ -590,10 +645,15 @@ def resolve_names(diar: dict, emb, evid: dict, answer: dict, n_seg: int, recorde
                 continue
             if share >= PURE or len(names) == 1 or not centroids:
                 info.update(nome=top, modo="voce")
-                if names.count(top) < MIN_AGREE:
+                times = [t for t, n in when if n == top]
+                if 1 + sum(b - a > APART for a, b in zip(times, times[1:])) < MIN_AGREE:
                     info["incerta"] = True
                 for k in idx:
                     piece_name[k] = top
+                # il pezzo in cui si è visto evidenziato un altro non prende il nome della voce
+                for vv, n, k in labelled:
+                    if vv == vid and n != top:
+                        piece_name[k] = ""
             else:
                 seen = sorted(set(names))
                 info.update(nome=" / ".join(seen), modo="mista")
@@ -621,8 +681,8 @@ def resolve_names(diar: dict, emb, evid: dict, answer: dict, n_seg: int, recorde
     for k, p in enumerate(pezzi):
         if piece_name[k]:
             talk[piece_name[k]] = talk.get(piece_name[k], 0.0) + p[1] - p[0]
-    doubt = {v["id"] for v in diar["voci"] if voci[v["id"]].get("incerta") and not v.get("chi_registra")}
-    unsure = [d["voce"] in doubt and bool(n) for d, n in zip(diar["segmenti"], seg)]
+    doubt = {v["id"] for v in diar["voci"] if voci[v["id"]].get("incerta")}
+    unsure = [(d["voce"] in doubt or bool(d.get("misto"))) and bool(n) for d, n in zip(diar["segmenti"], seg)]
     return {"voci": voci, "segmenti": seg, "incerti": unsure, "copertura": round(covered / total, 3),
             "persone": {n: round(s) for n, s in sorted(talk.items(), key=lambda x: -x[1])}}
 

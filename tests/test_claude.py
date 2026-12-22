@@ -93,6 +93,28 @@ def test_claude_rovinato_o_bloccato() -> None:
             assert "entro 2 s" in str(exc) and time.time() - t0 < 12, time.time() - t0
 
 
+def test_npm_e_rete_aziendale() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        shim = Path(d) / "claude.cmd"
+        shim.write_text("x")
+        assert env_check._native(str(shim)) == str(shim), "senza il programma vero resta lo shim"
+        real = Path(d) / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+        real.parent.mkdir(parents=True)
+        real.write_text("x")
+        assert env_check._native(str(shim)) == str(real)
+        (Path(d) / "settings.json").write_text(json.dumps({"env": {
+            "HTTPS_PROXY": "http://proxy:8080", "ANTHROPIC_API_KEY": "sk-finta"}}))
+        os.environ["CLAUDE_CONFIG_DIR"] = d
+        old = os.environ.pop("HTTPS_PROXY", None)
+        try:
+            env = claude._env()
+            assert env["HTTPS_PROXY"] == "http://proxy:8080" and "ANTHROPIC_API_KEY" not in env
+        finally:
+            os.environ.pop("CLAUDE_CONFIG_DIR")
+            if old:
+                os.environ["HTTPS_PROXY"] = old
+
+
 def test_modello_nel_log() -> None:
     with tempfile.TemporaryDirectory() as d:
         job = Job(Path(d), echo=lambda *_: None)
@@ -124,6 +146,14 @@ def test_avviso_di_aggiornamento() -> None:
             stamp.parent.mkdir()
             stamp.write_text("9.9.9")
             assert env_check.check_claude_update() is None, "già all'ultima versione disponibile"
+            stamp.write_text("9.9.9\n10.0.0\n")
+            assert env_check.check_claude_update() is None, "WinGet indietro: si riprova dopo una settimana"
+            week = time.time() - 8 * 86400
+            os.utime(stamp, (week, week))
+            assert env_check.check_claude_update()
+            stamp.write_text("10.0.0\n10.0.0\n")
+            os.utime(stamp, (week, week))
+            assert env_check.check_claude_update() is None, "aggiornato: se ne riparla tra 45 giorni"
             env_check.claude_exe = lambda: None
             assert env_check.check_claude_update() is None, "non installato: c'è già l'altro avviso"
         finally:

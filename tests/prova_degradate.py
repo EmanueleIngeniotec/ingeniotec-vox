@@ -216,17 +216,18 @@ def confronta(a) -> None:
     ref = grid(persons(a.riferimento / "_lavoro"), a.da, dur) if a.riferimento else \
         grid(persons(works["originale"]), 0, dur)
     lights = json.loads((works["originale"] / "riquadri.json").read_text("utf-8"))
-    print(f"{'variante':<12}{'uguale':>8}{'«?»':>8}{'incerto':>9}{'DIVERSO':>9}   (quote del parlato comune); "
-          "concorda con il riquadro evidenziato")
+    print(f"{'variante':<12}{'uguale':>8}{'scritto':>9}{'«?»':>8}{'incerto':>9}{'DIVERSO':>9}   (quote del parlato comune); "
+          "concorda con il riquadro evidenziato; «scritto» = stessa persona, nome scritto diverso")
     for name, w in works.items():
         g = grid(persons(w), 0, dur)
         both = [(r[0], x) for r, x in zip(ref, g) if r and x and r[0]]
         n = len(both) or 1
+        spelt = sum(bool(x[0]) and simili(r, x[0]) and r.casefold() != x[0].casefold() for r, x in both)
         same = sum(simili(r, x[0]) for r, x in both)
         none = sum(not x[0] for r, x in both)
         unsure = sum(bool(x[0]) and not simili(r, x[0]) and x[1] for r, x in both)
         wrong = n - same - none - unsure
-        print(f"{name:<12}{same / n:>8.1%}{none / n:>8.1%}{unsure / n:>9.1%}{wrong / n:>9.1%}"
+        print(f"{name:<12}{same / n:>8.1%}{spelt / n:>9.1%}{none / n:>8.1%}{unsure / n:>9.1%}{wrong / n:>9.1%}"
               f"   {n / 600:.1f} min; {al_riquadro(w, lights, persons(w))}")
 
 

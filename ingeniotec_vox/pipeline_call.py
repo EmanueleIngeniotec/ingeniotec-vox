@@ -21,6 +21,7 @@ from . import __version__
 from .core import (affidabilita, claude, diarize, env_check, frames, ingresso, rubrica as rub, transcribe,
                    verifica)
 from .core.jobs import RECORD, Job
+from .core.quando import quando
 from .docs import call_report, pdf
 from .profiles import Profile
 
@@ -42,14 +43,10 @@ STEPS = {
 
 
 def call_meta(video: Path) -> dict:
-    """Data e ora dal nome del file (OBS: `2026-06-18 14-35-18`), altrimenti dalla data di modifica."""
-    m = re.search(r"(\d{4})-(\d{2})-(\d{2})[ _T](\d{2})[-.](\d{2})", video.stem)
-    if m:
-        dt = datetime(*map(int, m.groups()))
-    else:
-        dt = datetime.fromtimestamp(video.stat().st_mtime)
-    return {"data": f"{dt:%d/%m/%Y}", "ora": f"{dt:%H:%M}", "iso": f"{dt:%Y-%m-%d}",
-            "video": video.name}
+    """Data e ora della registrazione (`core/quando.py`); `ora` vuota se non si conosce, `nota` se incerte."""
+    q = quando(video)
+    return {"data": f"{q.giorno:%d/%m/%Y}", "ora": f"{q.giorno:%H:%M}" if q.ora else "", "iso": f"{q.giorno:%Y-%m-%d}",
+            "nota_data": q.nota, "video": video.name}
 
 
 def call_id(video: Path) -> str:
@@ -60,7 +57,8 @@ def call_id(video: Path) -> str:
 
 def default_name(video: Path) -> str:
     meta = call_meta(video)
-    return f"Call_{meta['iso']}_{meta['ora'].replace(':', '')}"
+    # senza l'ora, due registrazioni dello stesso giorno si distinguono dal file
+    return f"Call_{meta['iso']}_{meta['ora'].replace(':', '') or call_id(video)[:6]}"
 
 
 def reset_from(job: Job, step: str, steps: dict = STEPS) -> None:
@@ -205,7 +203,8 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
     if mic.get("usata"):
         room = [v for v in voci["voci"] if v.get("microfono")]
         job.log(f"  traccia del microfono: {mic['quota']:.0%} del parlato, voci "
-                + ", ".join(f"{v['id']} {v['secondi'] / 60:.1f} min {v['livello_db']:.0f} dB" for v in room))
+                + ", ".join(f"{v['id']} {v['secondi'] / 60:.1f} min {v['livello_db']:.0f} dB" for v in room)
+                + (f"; in dubbio {mic['in_dubbio']:.0f} s" if mic.get("in_dubbio") else ""))
         job.log(f"  chi registra (traccia del microfono): {mic.get('chi_registra', '–')}, "
                 f"{mic.get('scelta', '')}" + (" – INCERTO, controlla con «Correggi nomi»"
                                               if mic.get("incerta") else ""))
@@ -493,7 +492,8 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
     notes = {rub.completo(p["nome"], book, labels): p["note"] for p in part["partecipanti"] if p["note"].strip()}
     names_notes = "; ".join(n + (f" [nel video: {notes[n]}]" if n in notes else "") for n in people) or names
     book_text = rub.testo(book)
-    context = (f"registrazione «{video.name}» del {meta['data']} ore {meta['ora']}, durata "
+    context = (f"registrazione «{video.name}» del {meta['data']}" + (f" ore {meta['ora']}" if meta["ora"] else "")
+               + (f" ({meta['nota_data']})" if meta["nota_data"] else "") + ", durata "
                f"{call_report.duration_text(meta['durata'])}, {part['piattaforma'] or 'piattaforma non nota'}"
                + (f", finestra «{part['titolo_finestra']}»" if part["titolo_finestra"] else ""))
 

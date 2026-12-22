@@ -40,6 +40,8 @@ def _subtitle(meta: dict) -> str:
     bits = [f"Riunione del {meta['data']}"]
     if meta.get('ora'):
         bits[0] += f" alle {meta['ora']}"
+    if meta.get('nota_data'):
+        bits[0] += ' (da verificare)'
     bits.append(f"durata {duration_text(meta['durata'])}")
     if meta.get('piattaforma'):
         bits.append(meta['piattaforma'])
@@ -59,7 +61,8 @@ def build_report(r: dict, meta: dict, dst: Path, allegato_name: str) -> Path:
     d.h1('Dati della riunione')
     persone = [p['nome'] + (f" ({p['ruolo']})" if p['ruolo'] else '') for p in r['partecipanti']]
     rows = [['Oggetto', r['oggetto']],
-            ['Data e ora', meta['data'] + (f", ore {meta['ora']}" if meta.get('ora') else '')],
+            ['Data e ora', meta['data'] + (f", ore {meta['ora']}" if meta.get('ora') else '')
+             + (f" ({meta['nota_data']})" if meta.get('nota_data') else '')],
             ['Durata', duration_text(meta['durata'])],
             ['Partecipanti', ', '.join(persone) or '—'],
             ['Registrazione', meta['video']]]

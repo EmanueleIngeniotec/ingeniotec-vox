@@ -91,6 +91,18 @@ def test_tracce_scambiate_e_mute() -> None:
     assert info["traccia"] == 2 and active(s, 1, 9) > 0.05, info
 
 
+def test_casse_invece_delle_cuffie() -> None:
+    """Il microfono sente anche gli altri dalle casse, più piano: non è una copia della traccia 1."""
+    for db in (-10, -20, -30, -40):
+        echo = np.roll(REMOTE, int(0.02 * SR)) * 10 ** (db / 20)
+        s, mic, info = ingresso.speech_audio(media(f"casse{-db}.mkv", [REMOTE, LOCAL + echo]))
+        assert info["sommate"] and info["microfono"] == 2, (db, info)
+        assert active(s, 1, 9) > 0.05 and active(s, 11, 19) > 0.05, db
+        # con la traccia 1 completa, come da guida, non cambia nulla
+        _, _, info = ingresso.speech_audio(media(f"casse_guida{-db}.mkv", [REMOTE + LOCAL + echo, LOCAL + echo]))
+        assert info["traccia"] == 1 and not info["sommate"], (db, info)
+
+
 def test_sei_tracce_uguali() -> None:
     mix = REMOTE + LOCAL
     _, _, info = ingresso.speech_audio(media("sei.mkv", [mix] * 6))
@@ -108,6 +120,15 @@ def test_audio_basso_si_alza() -> None:
     s, _, info = ingresso.speech_audio(p)
     assert info["guadagno_db"] > 15 and active(s, 1, 9) > 0.04, info
     assert np.abs(s).max() <= 1 and ingresso.audio_warnings(info)
+
+
+def test_rumore_di_fondo() -> None:
+    hiss = np.random.default_rng(9).standard_normal(SECS * SR).astype(np.float32)
+    t = np.arange(SECS * SR) / SR
+    speech = (REMOTE + LOCAL) * (np.sin(2 * np.pi * 1.5 * t) > -0.4)       # sillabe e pause
+    _, _, clean = ingresso.speech_audio(media("pulito.mkv", [speech + hiss * 0.001]))
+    _, _, noisy = ingresso.speech_audio(media("fruscio.mkv", [speech + hiss * 0.04]))
+    assert not ingresso.audio_warnings(clean) and "rumore" in ingresso.audio_warnings(noisy)[0], (clean, noisy)
 
 
 def test_buco_nell_audio_resta_in_sincrono() -> None:

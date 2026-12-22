@@ -24,6 +24,54 @@ def words(*spec):
     return [[a, b, " " + w, 0.9] for a, b, w in spec]
 
 
+def test_chi_parla_al_microfono() -> None:
+    """Il microfono è 15 dB sotto la riunione: mezzo secondo di un altro non copre tre secondi di chi registra."""
+    sr, rng = ingresso.SAMPLE_RATE, np.random.default_rng(3)
+
+    def talk(level, spans, total=60):
+        x = rng.standard_normal(total * sr).astype(np.float32) * level
+        on = np.zeros(total * sr, np.float32)
+        for a, b in spans:
+            on[int(a * sr):int(b * sr)] = 1
+        return x * on
+    me = talk(0.03, [(0, 3), (12, 14.5), (21, 24)])
+    others = talk(0.2, [(6, 9), (14.6, 15), (30, 55)])
+    units = [(0, 0, 3), (1, 6, 9), (2, 12, 15), (3, 30, 33), (4, 40, 43)]
+    for echo in (0, 10 ** (-20 / 20)):          # cuffie, casse
+        mic = me + others * echo + rng.standard_normal(len(me)).astype(np.float32) * 10 ** (-60 / 20)
+        v = diarize.mic_verdict(others + mic, mic, units)
+        assert list(v) == [1, 0, 1, 0, 0], (echo, v)
+    assert diarize.mic_shares(others + me, me, units)[2] < 0.5, "la sola energia sbaglierebbe"
+
+
+def test_pezzo_in_dubbio_resta_senza_nome() -> None:
+    diar, emb, evid, ans, n = world(["Persona A", "Persona A", ""], voice_of=lambda k: "V1" if k < 2 else diarize.DOUBT)
+    diar["voci"] = [v for v in diar["voci"] if v["id"] != diarize.DOUBT]
+    r = diarize.resolve_names(diar, emb, evid, ans, n)
+    assert r["segmenti"] == ["Persona A", "Persona A", ""], r
+
+
+def test_chi_registra_incerto_si_vede() -> None:
+    diar, emb, evid, ans, n = world(["", ""])
+    diar["voci"][0].update(microfono=True, chi_registra=True)
+    diar["microfono"] = {"incerta": True}
+    r = diarize.resolve_names(diar, emb, evid, ans, n, recorder="Persona R")
+    assert r["segmenti"] == ["Persona R"] * 2 and all(r["incerti"]), r
+
+
+def test_campione_con_un_altro_nome() -> None:
+    names = ["Persona A"] * 5 + ["Persona B"]
+    r = diarize.resolve_names(*world(names))
+    assert r["segmenti"] == ["Persona A"] * 5 + [""], r["segmenti"]
+
+
+def test_due_campioni_nello_stesso_istante() -> None:
+    diar, emb, evid, ans, n = world(["Persona A", "Persona A", ""])
+    diar["pezzi"][1][:2] = [3.1, 5.0]
+    evid["V1"]["campioni"][1]["t"] = 4.0
+    assert all(diarize.resolve_names(diar, emb, evid, ans, n)["incerti"]), "un solo momento non basta"
+
+
 def test_frasi_incerte() -> None:
     s = [seg("Posiamo la tubazione lungo la strada."), seg("grazie. " * 12), seg("Привет как дела"),
          seg("Forse il quadro.", logprob=-1.2), seg("Rumore", no_speech=0.8, logprob=-0.7),
@@ -32,9 +80,50 @@ def test_frasi_incerte() -> None:
     s[-1]["parole"] = [[0, 1, " a", 0.2], [1, 2, " b", 0.3], [2, 3, " c", 0.4]]
     transcribe.mark_uncertain(s, ["it"])
     got = [x.get("incerto") for x in s]
-    assert got == [None, "ripetizioni", "alfabeto estraneo", "poca sicurezza", "forse non è parlato",
+    assert got == [None, "ripetizioni", "alfabeto estraneo", "poca sicurezza", "poca sicurezza",
                    None, None, "poca sicurezza"], got
     assert len(s[1]["text"]) < 30, s[1]["text"]
+
+
+def test_ripetizioni_vere_e_codici() -> None:
+    sure = [[0, 1, " no", 0.95]] * 5
+    s = [seg("Il codice è 0 0 0 0 7", parole=[[0, 1, " 0", 0.4]] * 4), seg("no no no no, aspetta", parole=sure)]
+    transcribe.mark_uncertain(s, ["it"])
+    assert s[0]["text"] == "Il codice è 0 0 0 0 7" and s[0]["incerto"], "le cifre non si perdono"
+    assert "incerto" not in s[1] and s[1]["text"].startswith("no no no no"), "detto davvero"
+
+
+def test_lingua_di_ogni_tratto() -> None:
+    class Model:
+        out = []
+
+        def detect_language(self, _):
+            return [self.out]
+    m = Model()
+    p = transcribe.PerWindow(m, "it")
+    m.out = [("<|en|>", 0.98), ("<|it|>", 0.01)]
+    assert p.detect_language(0)[0][0][0] == "<|en|>" and p.lang == "en" and not p.mixed
+    m.out = [("<|pt|>", 0.6), ("<|it|>", 0.3), ("<|en|>", 0.1)]
+    assert p.detect_language(0)[0][0][0] == "<|it|>" and p.lang == "it", "portoghese mai sentito: è un accento"
+    assert transcribe.PerWindow(m, "it", ["pt"]).detect_language(0)[0][0][0] == "<|pt|>"
+    m.out = [("<|en|>", 0.45), ("<|it|>", 0.43)]
+    assert p.detect_language(0)[0][0][0] == "<|it|>" and p.lang == "it" and p.mixed, "incerta: la principale"
+
+
+def test_registrazione_lunga_a_tratti() -> None:
+    sr = transcribe.SAMPLE_RATE
+    x = np.zeros(4 * 3600 * sr, np.int8)                # solo la lunghezza conta: 4 ore
+    speech = [{"start": k * 100 * sr, "end": (k * 100 + 95) * sr} for k in range(144)]
+    cuts = [c / sr for c in transcribe.cut_points(speech, x)]
+    assert 6 <= len(cuts) <= 7 and all(95 <= c % 100 <= 100 for c in cuts), cuts
+    assert all(1500 < b - a < 2800 for a, b in zip([0, *cuts], [*cuts, 4 * 3600])), cuts
+    assert transcribe.cut_points(speech[:20], x[:2000 * sr]) == [], "una call di mezz'ora resta intera"
+
+
+def test_parlato_senza_testo() -> None:
+    sr = transcribe.SAMPLE_RATE
+    lost = transcribe.untranscribed([{"start": 0, "end": 60 * sr}], [seg("a", 0, 20), seg("b", 25, 40)])
+    assert lost == [(40, 60)], lost
 
 
 def test_stessa_frase_per_molti_segmenti() -> None:
@@ -84,7 +173,7 @@ def test_divisione_senza_perdere_parole() -> None:
 def world(names: list[str], voice_of=lambda k: "V1", certezza="alta", overall="Persona A", secs=3.0):
     """Voce V1 con un campione per nome; impronte: Persona A sull'asse 0, Persona B sull'asse 1."""
     n = len(names)
-    pezzi = [[k * 4.0, k * 4.0 + secs, voice_of(k), k] for k in range(n)]
+    pezzi = [[k * 8.0, k * 8.0 + secs, voice_of(k), k] for k in range(n)]
     emb = np.zeros((n, 3), np.float32)
     for k, x in enumerate(names):
         emb[k, {"Persona A": 0, "Persona B": 1}.get(x, 2)] = 1

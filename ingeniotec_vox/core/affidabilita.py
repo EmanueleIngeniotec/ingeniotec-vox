@@ -5,6 +5,8 @@ from .ingresso import NO_VIDEO, audio_warnings
 
 ALTA, MEDIA, BASSA = "Alta", "Media", "Bassa"
 INCERTO_MEDIA, INCERTO_BASSA = 0.05, 0.15       # quota del parlato trascritta con poca sicurezza
+LINGUE = {"en": "inglese", "it": "italiano", "de": "tedesco", "fr": "francese", "es": "spagnolo",
+          "pt": "portoghese", "nl": "olandese", "sv": "svedese"}
 NOMI_MEDIA, NOMI_BASSA = 0.90, 0.60             # quota del parlato con un nome sicuro
 
 
@@ -50,13 +52,17 @@ def valuta(entry: dict, tr: dict, copertura: float | None) -> dict:
     if declared - end > max(60, 0.05 * declared):
         lower(MEDIA, "l'audio finisce prima del video: la registrazione può essere incompleta")
     return {"livello": livello, "motivi": motivi, "parlato_incerto": round(unclear, 3),
-            "nomi_sicuri": None if sure is None else round(sure, 3)}
+            "nomi_sicuri": None if sure is None else round(sure, 3),
+            "altre_lingue": [LINGUE.get(k, k) for k, v in (tr.get("lingue") or {}).items()
+                             if k != tr.get("language") and v >= 0.05]}
 
 
 def testo(a: dict) -> str:
     """«Alta» riguarda l'audio e i nomi: che cosa del contenuto resta incerto lo dicono i segni «(da
     verificare)», contati qui dopo la rilettura."""
     out = f"{a['livello']}: " + ("; ".join(a["motivi"]) if a["motivi"] else "audio chiaro e persone riconosciute")
+    if a.get("altre_lingue"):
+        out += f". Parte della call è in {' e '.join(a['altre_lingue'])}"
     n = a.get("da_verificare", 0)
     if n:
         out += (". Nel testo c'è un punto" if n == 1 else f". Nel testo ci sono {n} punti") + \

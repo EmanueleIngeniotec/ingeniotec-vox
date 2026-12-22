@@ -55,16 +55,33 @@ MODEL = "opus"
 EFFORT = "high"
 # variabili tolte dall'ambiente di Claude Code: prevalgono su --model e --effort, oppure fanno pagare a
 # consumo (chiave API, altri fornitori) invece di usare l'abbonamento
-OVERRIDES = ("ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_MODEL", "CLAUDE_CODE_EFFORT_LEVEL", "MAX_THINKING_TOKENS",
-             "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
-             "CLAUDE_CODE_USE_FOUNDRY")
+OVERRIDES = (
+    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID",
+    "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_BETAS",
+    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+    "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_EFFORT_LEVEL",
+    "CLAUDE_CODE_DISABLE_THINKING", "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING", "MAX_THINKING_TOKENS",
+    "CLAUDE_CODE_MAX_OUTPUT_TOKENS", "CLAUDE_CODE_DISABLE_1M_CONTEXT", "CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE")
+# rete aziendale scritta solo nelle impostazioni di Claude Code, che Vox non carica: queste servono
+NETWORK = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "CLAUDE_CODE_CERT_STORE",
+           "CLAUDE_CODE_CLIENT_CERT", "CLAUDE_CODE_CLIENT_KEY", "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE")
 # niente impostazioni, CLAUDE.md, skill e server MCP dell'utente: con il report non c'entrano, ne
 # cambierebbero lo stile da un PC all'altro e pesano (78.000 token a richiesta invece di 3.400)
 ISOLATED = ["--setting-sources", "", "--strict-mcp-config"]
 
 
 def _env() -> dict:
-    return clean_env(OVERRIDES)
+    env = clean_env(OVERRIDES)
+    folder = Path(env.get("CLAUDE_CONFIG_DIR") or Path(env.get("USERPROFILE", Path.home())) / ".claude")
+    try:
+        saved = json.loads((folder / "settings.json").read_text("utf-8")).get("env", {})
+        have = {k.upper() for k in env}
+        env.update({k: str(v) for k, v in saved.items() if k.upper() in NETWORK and k.upper() not in have})
+    except (OSError, ValueError, AttributeError):
+        pass
+    return env
 
 
 def _call(args: list[str], prompt: str, timeout: int, cwd: Path | None) -> subprocess.CompletedProcess:
@@ -235,7 +252,7 @@ def _run(exe, prompt, schema, system_prompt, tools, add_dirs, cwd, model, effort
     with tempfile.TemporaryDirectory(prefix="vox_") as tmp:
         if system_prompt:       # da file: sulla riga di comando un testo di più righe può essere troncato
             rules = Path(tmp) / "istruzioni.md"
-            rules.write_text(system_prompt, "utf-8")
+            rules.write_text(system_prompt, "utf-8", newline="\n")
             args += ["--append-system-prompt-file", str(rules)]
         proc = _call(args, prompt, timeout, cwd)
 

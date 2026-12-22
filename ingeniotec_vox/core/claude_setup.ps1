@@ -44,6 +44,20 @@ function Get-RealPath($path) {
     } catch { return $path }
 }
 
+# Ultima versione pubblicata, dallo stesso indirizzo dell'installer ufficiale ("" se non si legge)
+function Get-LatestVersion {
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072
+        $r = "$(Invoke-RestMethod https://downloads.claude.ai/claude-code-releases/latest -TimeoutSec 5 -UserAgent 'Mozilla/5.0')".Trim()
+        if ($r -match "^\d+\.\d+\.\d+$") { return $r }
+    } catch {}
+    return ""
+}
+
+function Test-Older($a, $b) {
+    try { return [version]$a -lt [version]$b } catch { return $false }
+}
+
 function Update-Claude($exe) {
     $real = Get-RealPath $exe
     $prima = Get-ClaudeVersion $exe
@@ -85,9 +99,17 @@ function Update-Claude($exe) {
     if ($ok -and $dopo) {
         $dir = Join-Path $env:LOCALAPPDATA "Ingeniotec Vox"
         New-Item -ItemType Directory -Force $dir | Out-Null
-        Set-Content -LiteralPath (Join-Path $dir "claude_aggiornato.txt") -Value $dopo -Encoding UTF8
-        if ($dopo -eq $prima) { Write-Host "Claude era già all'ultima versione disponibile ($dopo)." -ForegroundColor Green }
-        else { Write-Host "Claude è passato dalla versione $prima alla $dopo." -ForegroundColor Green }
+        $ultima = Get-LatestVersion
+        Set-Content -LiteralPath (Join-Path $dir "claude_aggiornato.txt") -Value @($dopo, $ultima) -Encoding UTF8
+        if ($dopo -ne $prima) { Write-Host "Claude è passato dalla versione $prima alla $dopo." -ForegroundColor Green }
+        if ($ultima -and (Test-Older $dopo $ultima)) {
+            Write-Host "È già uscita la versione $ultima, ma su questo PC non si può ancora installare:" -ForegroundColor Yellow
+            Write-Host "di solito arriva in pochi giorni. Vox funziona lo stesso con la $dopo e te lo ricorderà." -ForegroundColor Yellow
+        } elseif ($dopo -eq $prima -and $ultima) {
+            Write-Host "Claude era già all'ultima versione ($dopo)." -ForegroundColor Green
+        } elseif ($dopo -eq $prima) {
+            Write-Host "Nessun aggiornamento trovato: resta la versione $dopo." -ForegroundColor Green
+        }
         Write-Host "Fatto: ora puoi chiudere questa finestra." -ForegroundColor Green
         Stop-Here 0
     }
