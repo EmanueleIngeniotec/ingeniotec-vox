@@ -13,6 +13,8 @@ al confine tra gli schermi l'immagine ha un salto netto (`split`).
 
 from pathlib import Path
 
+from .ingresso import key_frames, open_media, time_origin, video_stream
+
 SMALL = (96, 54)        # confronto su miniatura in scala di grigi
 PIXEL_DELTA = 24        # differenza minima di un pixel per contarlo come cambiato
 CHANGED_SHARE = 0.08    # quota di pixel cambiati per un nuovo candidato
@@ -88,13 +90,14 @@ def sample_grays(video: Path, count: int = 12) -> list:
     import av
 
     out = []
-    with av.open(str(video)) as c:
-        st = c.streams.video[0]
+    with open_media(video) as c:
+        st = video_stream(c)
         st.codec_context.skip_frame = "NONKEY"
         duration = (c.duration or 0) / 1e6
+        origin = time_origin(c)
         for i in range(count):
             try:
-                c.seek(int((i + 0.5) / count * duration * 1e6))
+                c.seek(int((origin + (i + 0.5) / count * duration) * 1e6))
                 fr = next(c.decode(st))
             except (StopIteration, av.error.FFmpegError):
                 continue
@@ -104,46 +107,41 @@ def sample_grays(video: Path, count: int = 12) -> list:
 
 def video_screens(video: Path) -> int:
     """Schermi affiancati nella registrazione: formato più conferma del confine netto."""
-    import av
-
-    with av.open(str(video)) as c:
-        cc = c.streams.video[0].codec_context
+    with open_media(video) as c:
+        cc = video_stream(c).codec_context
         n = screens(cc.width, cc.height)
     return split(sample_grays(video), n) if n > 1 else 1
 
 
 def candidates(video: Path, out_dir: Path, progress=None,
                max_candidates: int = MAX_CANDIDATES) -> list[dict]:
-    """Salva i fotogrammi candidati in `out_dir` e ne restituisce l'elenco."""
-    import av
+    """Salva i fotogrammi candidati in `out_dir` e ne restituisce l'elenco (vuoto se non c'è video)."""
     import numpy as np
 
     out_dir.mkdir(parents=True, exist_ok=True)
     found = []
-    with av.open(str(video)) as c:
-        st = c.streams.video[0]
-        st.codec_context.skip_frame = "NONKEY"
+    with open_media(video) as c:
+        if video_stream(c) is None:
+            return []
         duration = (c.duration or 0) / 1e6
-        n = video_screens(video)
-        last, last_t = [None] * n, [-MIN_GAP] * n
-        for fr in c.decode(st):
-            if fr.time is None:
-                continue
-            small = fr.reformat(width=SMALL[0] * n, height=SMALL[1], format="gray").to_ndarray()
-            small = small.astype(np.int16)
-            image = None
-            for k in range(n):
-                part = small[:, k * SMALL[0]:(k + 1) * SMALL[0]]
-                score = 1.0 if last[k] is None else float((abs(part - last[k]) > PIXEL_DELTA).mean())
-                if score >= CHANGED_SHARE and fr.time - last_t[k] >= MIN_GAP:
-                    image = image or fr.to_image()
-                    w = image.width / n
-                    crop = image if n == 1 else image.crop((round(k * w), 0, round((k + 1) * w), image.height))
-                    found.append({"t": round(fr.time, 1), "score": round(score, 3), "image": crop,
-                                  **({"schermo": k + 1} if n > 1 else {})})
-                    last[k], last_t[k] = part, fr.time
-            if progress and duration:
-                progress(min(fr.time / duration, 1.0))
+    n = video_screens(video)
+    last, last_t = [None] * n, [-MIN_GAP] * n
+    for t, fr in key_frames(video):
+        small = fr.reformat(width=SMALL[0] * n, height=SMALL[1], format="gray").to_ndarray()
+        small = small.astype(np.int16)
+        image = None
+        for k in range(n):
+            part = small[:, k * SMALL[0]:(k + 1) * SMALL[0]]
+            score = 1.0 if last[k] is None else float((abs(part - last[k]) > PIXEL_DELTA).mean())
+            if score >= CHANGED_SHARE and t - last_t[k] >= MIN_GAP:
+                image = image or fr.to_image()
+                w = image.width / n
+                crop = image if n == 1 else image.crop((round(k * w), 0, round((k + 1) * w), image.height))
+                found.append({"t": round(t, 1), "score": round(score, 3), "image": crop,
+                              **({"schermo": k + 1} if n > 1 else {})})
+                last[k], last_t[k] = part, t
+        if progress and duration:
+            progress(min(t / duration, 1.0))
 
     if len(found) > max_candidates:
         keep = sorted(found, key=lambda f: f["score"], reverse=True)[:max_candidates]

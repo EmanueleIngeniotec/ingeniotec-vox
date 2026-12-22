@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import __version__
-from .core import claude, diarize, env_check, frames, transcribe
+from .core import claude, diarize, env_check, frames, ingresso, transcribe
 from .core.jobs import Job
 from .docs import call_report, pdf
 from .profiles import Profile
@@ -26,7 +26,7 @@ CORREZIONI = "correzioni_nomi.json"   # nomi corretti a mano dalla GUI (voce →
 
 # file di checkpoint di ogni fase, in ordine: `rifai` cancella dalla fase indicata in poi
 STEPS = {
-    "trascrizione": ["trascrizione.json"],
+    "trascrizione": ["ingresso.json", "trascrizione.json"],
     "fotogrammi": ["fotogrammi.json", "fogli.json", "fotogrammi", "fogli"],
     "partecipanti": ["partecipanti.json"],
     "voci": ["voci.json", "voci_impronte.npy", CORREZIONI],
@@ -175,7 +175,9 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
     riq = job.step("riquadri.json", "Riquadri evidenziati nel video",
                    lambda: diarize.scan_highlights(video))
     seen = sum(bool(f["riquadri"]) for f in riq)
-    job.log(f"  riquadri evidenziati in {seen} fotogrammi chiave su {len(riq)}")
+    if riq:
+        job.log(f"  riquadri evidenziati in {seen} fotogrammi chiave su {len(riq)}"
+                + (" (con l'immagine ingrandita)" if riq[0].get("zoom") else ""))
     if riq and seen / len(riq) < diarize.HIGHLIGHT_WARN:
         job.log("  ATTENZIONE: quasi nessun riquadro di chi parla riconosciuto nel video "
                 "(Teams non a schermo, vista senza riquadri o colore del bordo diverso): "
@@ -307,6 +309,33 @@ def retire_old(job: Job, new: list[Path]) -> None:
             job.log(f"  {f.name}: nome cambiato, versione precedente in _lavoro/versioni_precedenti")
 
 
+SENZA_VIDEO = {"titolo_finestra": "", "piattaforma": "", "partecipanti": [],
+               "descrizione_video": "La registrazione contiene solo l'audio: non c'è nessuna immagine."}
+
+
+def check_input(job: Job, video: Path) -> dict:
+    """Controllo del file (`ingresso.json`): risoluzione, tracce, avvisi."""
+    res = job.step("ingresso.json", "Controllo della registrazione", lambda: ingresso.probe(video))
+    v = res["video"]
+    job.log(f"  {f'video {v['larghezza']}×{v['altezza']}' if v else 'solo audio'}, "
+            f"{res['tracce_audio']} tracce audio")
+    for a in res["avvisi"]:
+        job.log(f"  ATTENZIONE: {a}")
+    return res
+
+
+def log_audio(job: Job, tr: dict) -> None:
+    a = tr.get("audio")
+    if not a:
+        return
+    if a.get("sommate"):
+        job.log("  le tracce audio contengono voci diverse: unite per la trascrizione")
+    elif a.get("traccia", 1) != 1:
+        job.log(f"  audio completo sulla traccia {a['traccia']}")
+    for w in ingresso.audio_warnings(a):
+        job.log(f"  ATTENZIONE: {w}")
+
+
 def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_minutes: float,
          workers: int, model: str | None, recorder: str = "") -> list[Path]:
     log_setup(job)
@@ -323,8 +352,10 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
             state["last"] = f
             job.log(f"  trascrizione {f:.0%}")
 
+    entry = check_input(job, video)
     tr = job.step("trascrizione.json", "Trascrizione",
                   lambda: transcribe.transcribe(video, model=model, progress=progress))
+    log_audio(job, tr)
     meta["durata"] = tr["duration"]
     if not tr["segments"]:
         raise RuntimeError("Nella registrazione non è stato riconosciuto parlato.")
@@ -344,7 +375,7 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
     # 3. partecipanti dai riquadri con i nomi
     part = job.step("partecipanti.json", "Partecipanti dai fotogrammi",
                     lambda: ask(job, prof, "partecipanti", "partecipanti",
-                                {"fotogrammi": frame_list}, tools=["Read"]))
+                                {"fotogrammi": frame_list}, tools=["Read"]) if fr else dict(SENZA_VIDEO))
     meta["piattaforma"] = part["piattaforma"]
     people = [p["nome"] for p in part["partecipanti"]]
     if recorder and recorder.casefold() not in {n.casefold() for n in people}:
@@ -388,7 +419,8 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
     sel = job.step("schermate.json", "Scelta delle schermate",
                    lambda: ask(job, prof, "schermate", "schermate", {
                        "contesto": context, "argomenti": arg_list,
-                       "fotogrammi": frame_list, "max": max_shots}, tools=["Read"]))
+                       "fotogrammi": frame_list, "max": max_shots}, tools=["Read"])
+                   if fr else {"schermate": []})
     by_id = {f["id"]: f for f in fr}
     shots = []
     for s in sel["schermate"][:max_shots]:

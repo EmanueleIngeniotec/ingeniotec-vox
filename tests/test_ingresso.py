@@ -1,0 +1,192 @@
+"""Registrazioni fuori standard: tracce, volume, solo audio, file rotti, bassa risoluzione (0.1.5).
+
+    .venv\\Scripts\\python tests\\test_ingresso.py
+
+File sintetici creati con PyAV in una cartella temporanea: nessuna registrazione vera.
+"""
+
+import sys
+import tempfile
+from fractions import Fraction
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ingeniotec_vox.core import diarize, frames, ingresso  # noqa: E402
+
+SR = ingresso.SAMPLE_RATE
+SECS = 40
+TMP = Path(tempfile.mkdtemp(prefix="vox_ingresso_"))
+
+
+def voice(seed: int, on, level: float = 0.15):
+    """Rumore «parlato»: attivo solo negli intervalli `on` (s)."""
+    x = np.random.default_rng(seed).standard_normal(SECS * SR).astype(np.float32) * level
+    m = np.zeros(SECS * SR, np.float32)
+    for a, b in on:
+        m[a * SR:b * SR] = 1
+    return x * m
+
+
+REMOTE = voice(1, [(0, 10), (20, 30)])      # gli altri in call
+LOCAL = voice(2, [(10, 20), (32, 38)], 0.1)  # chi registra
+
+
+def media(name: str, tracks: list, video=None, fps: int = 5, gop: int = 5, start: float = 0.0) -> Path:
+    import av
+    p = TMP / name
+    with av.open(str(p), "w") as c:
+        vs = None
+        if video is not None:
+            vs = c.add_stream("mpeg4", rate=fps)
+            vs.width, vs.height = video[0].size
+            vs.pix_fmt, vs.bit_rate = "yuv420p", 8_000_000
+            vs.gop_size = gop
+        streams = []
+        for _ in tracks:
+            s = c.add_stream("pcm_s16le" if p.suffix in (".mkv", ".wav") else "aac", rate=SR)
+            s.layout = "mono"
+            streams.append(s)
+        if vs is not None:
+            for i in range(SECS * fps):
+                fr = av.VideoFrame.from_image(video[i * len(video) // (SECS * fps)])
+                fr.pts, fr.time_base = i, Fraction(1, fps)
+                c.mux(vs.encode(fr))
+            c.mux(vs.encode())
+        for s, x in zip(streams, tracks):
+            pcm = (np.clip(x, -1, 1) * 32767).astype(np.int16)
+            for i in range(0, len(pcm) - 1023, 1024):
+                fr = av.AudioFrame.from_ndarray(pcm[None, i:i + 1024], format="s16", layout="mono")
+                fr.sample_rate, fr.pts, fr.time_base = SR, i + int(start * SR), Fraction(1, SR)
+                c.mux(s.encode(fr))
+            c.mux(s.encode())
+    return p
+
+
+def active(x, a: float, b: float) -> float:
+    return float(np.sqrt((x[int(a * SR):int(b * SR)] ** 2).mean()))
+
+
+def test_traccia_completa_come_da_guida() -> None:
+    s, mic, info = ingresso.speech_audio(media("guida.mkv", [REMOTE + LOCAL, LOCAL]))
+    assert info["traccia"] == 1 and not info["sommate"] and info["microfono"] == 2, info
+    assert np.allclose(s[:len(REMOTE)], (REMOTE + LOCAL)[:len(s)], atol=2e-4), "campioni invariati"
+    assert active(mic, 11, 19) > 0.05 > active(mic, 21, 29)
+
+
+def test_microfono_solo_sulla_traccia_2() -> None:
+    s, mic, info = ingresso.speech_audio(media("separate.mkv", [REMOTE, LOCAL]))
+    assert info["sommate"] and info["microfono"] == 2, info
+    assert active(s, 1, 9) > 0.05 and active(s, 11, 19) > 0.05, "chi registra è nella trascrizione"
+    assert active(mic, 11, 19) > 0.05 > active(mic, 21, 29)
+
+
+def test_tracce_scambiate_e_mute() -> None:
+    _, _, info = ingresso.speech_audio(media("scambiate.mkv", [LOCAL, REMOTE + LOCAL]))
+    assert info["traccia"] == 2 and info["microfono"] == 1, info
+    s, _, info = ingresso.speech_audio(media("prima_muta.mkv", [np.zeros_like(LOCAL), REMOTE + LOCAL]))
+    assert info["traccia"] == 2 and active(s, 1, 9) > 0.05, info
+
+
+def test_sei_tracce_uguali() -> None:
+    mix = REMOTE + LOCAL
+    _, _, info = ingresso.speech_audio(media("sei.mkv", [mix] * 6))
+    assert info["traccia"] == 1 and not info["sommate"] and info["tracce"] == 6, info
+
+
+def test_chi_registra_parla_pochissimo() -> None:
+    little = voice(3, [(12, 18)], 0.1)
+    _, mic, info = ingresso.speech_audio(media("poco.mkv", [REMOTE + little, little]))
+    assert info["microfono"] == 2 and mic is not None, info
+
+
+def test_audio_basso_si_alza() -> None:
+    p = media("basso.mkv", [(REMOTE + LOCAL) * 0.01])
+    s, _, info = ingresso.speech_audio(p)
+    assert info["guadagno_db"] > 15 and active(s, 1, 9) > 0.04, info
+    assert np.abs(s).max() <= 1 and ingresso.audio_warnings(info)
+
+
+def test_buco_nell_audio_resta_in_sincrono() -> None:
+    s, _, _ = ingresso.speech_audio(media("ritardo.mkv", [REMOTE], video=[Image.new("RGB", (320, 180))],
+                                          start=5.0))
+    assert active(s, 0, 4.5) < 1e-3 and active(s, 5.5, 14) > 0.05, "l'audio parte 5 s dopo il video"
+
+
+def test_messaggi_per_file_inutilizzabili() -> None:
+    bad = TMP / "rotto.mp4"
+    bad.write_bytes(b"\0" * 5000)
+    silent = media("muto.mkv", [np.zeros(SECS * SR, np.float32)])
+    no_audio = media("senza_audio.mp4", [], video=[Image.new("RGB", (320, 180))])
+    for p, fn, words in ((bad, ingresso.probe, "rovinato"), (no_audio, ingresso.probe, "non ha audio"),
+                         (silent, ingresso.speech_audio, "muto")):
+        try:
+            fn(p)
+            raise AssertionError(f"{p.name}: nessun errore")
+        except ingresso.RegistrazioneError as exc:
+            assert words in str(exc), exc
+
+
+def test_file_troncato() -> None:
+    p = media("intero.mkv", [REMOTE + LOCAL], video=[Image.new("RGB", (320, 180), "navy")])
+    cut = TMP / "troncato.mkv"
+    cut.write_bytes(p.read_bytes()[:int(p.stat().st_size * 0.6)])
+    s, _, _ = ingresso.speech_audio(cut)
+    assert len(s) / SR > SECS * 0.4
+    assert frames.candidates(cut, TMP / "fc") and diarize.scan_highlights(cut)
+
+
+def test_solo_audio() -> None:
+    p = media("solo.m4a", [REMOTE + LOCAL])
+    r = ingresso.probe(p)
+    assert r["video"] is None and ingresso.NO_VIDEO in r["avvisi"]
+    assert frames.candidates(p, TMP / "sa") == [] and diarize.scan_highlights(p) == []
+    assert diarize.evidence(p, {"voci": [], "pezzi": []}, [], TMP / "ev") == {}
+
+
+def teams(size, tile=(1300, 80, 1800, 361)):
+    """Schermata 1080p con un riquadro evidenziato come in Teams, portata a `size`."""
+    im = Image.new("RGB", (1920, 1080), (32, 31, 31))
+    d = ImageDraw.Draw(im)
+    d.rectangle([60, 60, 1200, 1000], fill=(235, 235, 235))
+    d.rectangle(tile, fill=(70, 70, 70), outline=(127, 132, 245), width=4)
+    return im.resize(size, Image.LANCZOS)
+
+
+def test_riquadri_a_ogni_risoluzione() -> None:
+    for size in ((640, 360), (960, 540), (1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)):
+        boxes = diarize.find_boxes(teams(size))
+        assert len(boxes) == 1, (size, boxes)
+        k = size[1] / 1080
+        assert all(abs(v - r * k) <= 8 * max(k, 1) for v, r in zip(boxes[0], (1300, 80, 1800, 361))), (size, boxes)
+
+
+def test_finestra_piccola_secondo_tentativo() -> None:
+    small = teams((1920, 1080), tile=(1500, 100, 1600, 156))      # riquadro alto 56 px
+    p = media("piccola.mp4", [], video=[small])
+    res = diarize.scan_highlights(p)
+    assert res[0].get("zoom") and sum(bool(f["riquadri"]) for f in res) > len(res) / 2, res[:2]
+
+
+def test_fotogrammi_chiave_radi() -> None:
+    cols = [Image.new("RGB", (320, 180), c) for c in ("navy", "white")]
+    p = media("radi.mkv", [REMOTE], video=cols, gop=600)
+    assert ingresso.key_interval(str(p)) > ingresso.SPARSE_KEYS
+    t = [t for t, _ in ingresso.key_frames(p)]
+    assert len(t) == SECS / ingresso.SPARSE_STEP and t[1] - t[0] == ingresso.SPARSE_STEP, t
+    assert len(frames.candidates(p, TMP / "radi")) >= 2
+
+
+if __name__ == "__main__":
+    import shutil
+    try:
+        for name, fn in list(globals().items()):
+            if name.startswith("test_"):
+                fn()
+                print("ok ", name, flush=True)
+    finally:
+        ingresso._speech_audio.cache_clear()
+        shutil.rmtree(TMP, ignore_errors=True)

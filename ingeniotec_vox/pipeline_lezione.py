@@ -20,12 +20,12 @@ from .core import claude, frames, transcribe
 from .core.jobs import Job
 from .docs import call_report, guida as guide_doc, lezione, pdf
 from .docs.lezione import hm, to_secs
-from .pipeline_call import (ask, call_meta, guarded, log_setup, now, reset_from as _reset,
+from .pipeline_call import (ask, call_meta, check_input, log_audio, guarded, log_setup, now, reset_from as _reset,
                             retire_old, transcript_text)
 from .profiles import Profile
 
 STEPS = {
-    "trascrizione": ["trascrizione.json"],
+    "trascrizione": ["ingresso.json", "trascrizione.json"],
     "fotogrammi": ["fotogrammi.json", "fogli.json", "fotogrammi", "fogli"],
     "struttura": ["struttura.json"],
     "capitoli": ["capitoli"],
@@ -153,8 +153,10 @@ def _run(job, video, prof, exam, meta, corso, numero, guida, docente, max_shots,
             state["last"] = f
             job.log(f"  trascrizione {f:.0%}")
 
+    check_input(job, video)
     tr = job.step("trascrizione.json", "Trascrizione",
                   lambda: transcribe.transcribe(video, model=model, progress=progress))
+    log_audio(job, tr)
     meta["durata"] = tr["duration"]
     meta["durata_testo"] = call_report.duration_text(tr["duration"])
     if not tr["segments"]:

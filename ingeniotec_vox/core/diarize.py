@@ -29,7 +29,7 @@ import os
 import sys
 from pathlib import Path
 
-from .transcribe import SAMPLE_RATE, audio_tracks, decode_audio
+from .ingresso import SAMPLE_RATE, key_frames, open_media, speech_audio, time_origin, video_stream
 
 MODEL_DIRNAME = "diarizzazione"
 EMBEDDING_MODEL = "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
@@ -62,6 +62,9 @@ SIDE_COVER = 0.7        # quota di ogni lato del riquadro coperta dal bordo
 BOX_W = (80, 1300)      # px: larghezza e altezza ammesse di un riquadro (1080p); sotto i 70 px di altezza
 BOX_H = (70, 900)       # c'è la striscia tra due riquadri vicini evidenziati insieme
 BOX_RATIO = (0.5, 2.5)  # larghezza/altezza: i riquadri dei partecipanti, non linee lunghe nei contenuti condivisi
+REF_HEIGHT = 1080       # le misure in pixel qui sopra valgono per uno schermo alto così …
+KEEP_HEIGHT = (1000, 1500)   # … e in questo intervallo l'immagine non si ridimensiona
+ZOOM = 1.6              # secondo tentativo se non si trova quasi nessun riquadro (finestra piccola)
 HIGHLIGHT_WARN = 0.05   # sotto questa quota di fotogrammi chiave con un riquadro il log avvisa
 LAG = 0.8               # s: Teams evidenzia il riquadro con un po' di ritardo
 SAMPLES_PER_VOICE = 8
@@ -335,10 +338,9 @@ def diarize(audio: Path, segments: list[dict], threshold: float = THRESHOLD,
     """
     import numpy as np
 
-    samples = decode_audio(audio)
+    samples, mic, audio_info = speech_audio(audio)
     units = _units(segments)
-    tracks = audio_tracks(audio)
-    mic_info = {"tracce": tracks, "usata": False}
+    mic_info = {"tracce": audio_info["tracce"], "usata": False}
     if not units:
         return ({"modello": EMBEDDING_MODEL, "soglia": threshold, "microfono": mic_info, "voci": [],
                  "segmenti": [], "pezzi": []}, np.zeros((0, 1), np.float32))
@@ -347,8 +349,7 @@ def diarize(audio: Path, segments: list[dict], threshold: float = THRESHOLD,
 
     # persone nella stanza di chi registra: pezzi in cui parla soprattutto il microfono (traccia 2)
     is_mic = np.zeros(len(units), bool)
-    if tracks >= 2:
-        mic = decode_audio(audio, track=1)
+    if mic is not None:
         share = mic_shares(samples, mic, units)
         level = mic_levels(mic, units)
         is_mic = share >= MIC_SHARE
@@ -532,18 +533,19 @@ def highlight_masks(rgb) -> list:
     return [teams, meet]
 
 
-def highlight_boxes(rgb) -> list[list[int]]:
+def highlight_boxes(rgb, inset: int = 6) -> list[list[int]]:
     """Rettangoli [x0, y0, x1, y1] con il bordo del colore di chi parla.
 
     Si cercano sull'unione delle tinte (un bordo piccolo e compresso cade in parte nell'una e
     in parte nell'altra) e su ogni tinta da sola (dentro il bordo azzurro di Meet può esserci
-    l'altra tinta, per esempio una felpa blu scuro, che sull'unione riempirebbe l'interno)."""
+    l'altra tinta, per esempio una felpa blu scuro, che sull'unione riempirebbe l'interno).
+    `inset`: spessore del bordo da non contare come interno."""
     import numpy as np
 
     tints = highlight_masks(rgb)
     found = []
     for mask in [np.logical_or.reduce(tints), *tints]:
-        for box in _boxes(mask):
+        for box in _boxes(mask, inset):
             if not any(all(abs(u - v) <= 8 for u, v in zip(box, o)) for o in found):
                 found.append(box)
     # due riquadri vicini evidenziati formano anche rettangoli che li contengono: si tolgono
@@ -551,7 +553,7 @@ def highlight_boxes(rgb) -> list[list[int]]:
                                         and o[2] <= b[2] and o[3] <= b[3] for o in found)]
 
 
-def _boxes(mask) -> list[list[int]]:
+def _boxes(mask, inset: int = 6) -> list[list[int]]:
     import numpy as np
 
     cols = _groups(np.where(mask.sum(0) >= 40)[0])
@@ -573,28 +575,60 @@ def _boxes(mask) -> list[list[int]]:
                     bot = mask[b0:b1 + 1, x0:x1].any(0).mean()
                     lef = mask[y0:y1, l0:l1 + 1].any(1).mean()
                     rig = mask[y0:y1, r0:r1 + 1].any(1).mean()
-                    inner = mask[y0 + 6:y1 - 6, x0 + 6:x1 - 6].mean()
+                    inner = mask[y0 + inset:y1 - inset, x0 + inset:x1 - inset].mean()
                     if min(top, bot, lef, rig) > SIDE_COVER and inner < 0.05:
                         found.append([x0, y0, x1, y1])
     return [b for b in found if not any(o != b and o[0] >= b[0] and o[1] >= b[1]
                                         and o[2] <= b[2] and o[3] <= b[3] for o in found)]
 
 
-def scan_highlights(video: Path, progress=None) -> list[dict]:
-    """Riquadri evidenziati su tutti i fotogrammi chiave (veloce: ~1 min per 80 min di 1080p)."""
-    import av
+def work_scale(height: int, zoom: float = 1.0) -> float:
+    """Ingrandimento con cui cercare i riquadri: un video a 720p ha bordi di 1–2 px che, così
+    com'è, non si riconoscono (4 fotogrammi su 40 invece di 37); riportato a 1080p sì."""
+    if KEEP_HEIGHT[0] <= height <= KEEP_HEIGHT[1]:
+        return zoom
+    ref = REF_HEIGHT if height < KEEP_HEIGHT[0] else 1440
+    return zoom * ref / height
 
-    out = []
-    with av.open(str(video)) as c:
-        st = c.streams.video[0]
-        st.codec_context.skip_frame = "NONKEY"
+
+def find_boxes(image, zoom: float = 1.0) -> list[list[int]]:
+    """`highlight_boxes` su un'immagine PIL di qualsiasi risoluzione, in pixel dell'originale."""
+    import numpy as np
+    from PIL import Image
+
+    image = image.convert("RGB")
+    k = work_scale(image.height, zoom)
+    if abs(k - 1) < 0.01:
+        return highlight_boxes(np.asarray(image))
+    big = image.resize((round(image.width * k), round(image.height * k)), Image.BICUBIC)
+    return [[round(v / k) for v in b] for b in highlight_boxes(np.asarray(big), round(6 * zoom))]
+
+
+def scan_highlights(video: Path, progress=None) -> list[dict]:
+    """Riquadri evidenziati sui fotogrammi chiave (veloce: ~1 min per 80 min di 1080p). Se non se ne
+    trova quasi nessuno si riprova con l'immagine ingrandita: finestra della riunione piccola."""
+    with open_media(video) as c:
+        if video_stream(c) is None:
+            return []
         duration = (c.duration or 0) / 1e6
-        for fr in c.decode(st):
-            if fr.time is None:
-                continue
-            out.append({"t": round(fr.time, 2), "riquadri": highlight_boxes(fr.to_ndarray(format="rgb24"))})
+
+    def scan(zoom: float) -> list[dict]:
+        out = []
+        for t, fr in key_frames(video):
+            out.append({"t": round(t, 2), "riquadri": find_boxes(fr.to_image(), zoom),
+                        **({"zoom": zoom} if zoom != 1 else {})})
             if progress and duration:
-                progress(min(fr.time / duration, 1.0))
+                progress(min(t / duration, 1.0))
+        return out
+
+    def share(res: list[dict]) -> float:
+        return sum(bool(f["riquadri"]) for f in res) / max(len(res), 1)
+
+    out = scan(1.0)
+    if out and share(out) < HIGHLIGHT_WARN:
+        big = scan(ZOOM)
+        if share(big) > share(out):
+            out = big
     return out
 
 
@@ -622,23 +656,28 @@ def _grab(video: Path, times: list[float]) -> dict:
     import av
 
     res = {}
-    with av.open(str(video)) as c:
-        st = c.streams.video[0]
+    with open_media(video) as c:
+        st = video_stream(c)
+        origin = time_origin(c)
         for t in sorted(times):
-            c.seek(int(t / st.time_base), stream=st, backward=True)
-            for fr in c.decode(st):
-                if fr.time is not None and fr.time >= t:
-                    res[t] = fr.to_image()
-                    break
+            try:
+                c.seek(int((t + origin) / st.time_base), stream=st, backward=True)
+                for fr in c.decode(st):
+                    if fr.time is not None and fr.time - origin >= t:
+                        res[t] = fr.to_image()
+                        break
+            except av.error.FFmpegError:    # tratto rovinato: quel campione manca
+                continue
     return res
 
 
 def evidence(video: Path, diar: dict, scan: list[dict], out_dir: Path,
              per_voice: int = SAMPLES_PER_VOICE) -> dict:
     """Per ogni voce, fotogrammi in cui parla solo lei e riquadro evidenziato, in un foglio."""
-    import numpy as np
-
     out_dir.mkdir(parents=True, exist_ok=True)
+    if not scan:                # registrazione senza video
+        return {}
+    zoom = scan[0].get("zoom", 1.0)
     by_voice: dict[str, list[dict]] = {v["id"]: [] for v in diar["voci"]
                                        if v["secondi"] >= MIN_VOICE and not v.get("microfono")}
     for s in scan:
@@ -661,7 +700,7 @@ def evidence(video: Path, diar: dict, scan: list[dict], out_dir: Path,
                 extra_t[t] = v
     if extra_t:
         for t, img in _grab(video, list(extra_t)).items():
-            boxes = highlight_boxes(np.asarray(img.convert("RGB")))
+            boxes = find_boxes(img, zoom)
             if len(boxes) == 1:
                 by_voice[extra_t[t]].append({"t": t, "riquadro": boxes[0]})
 
@@ -682,20 +721,15 @@ def evidence(video: Path, diar: dict, scan: list[dict], out_dir: Path,
 
 
 def _keyframes(video: Path, times: list[float]) -> dict:
-    import av
-
     want = set(times)
     res = {}
     if not want:
         return res
-    with av.open(str(video)) as c:
-        st = c.streams.video[0]
-        st.codec_context.skip_frame = "NONKEY"
-        for fr in c.decode(st):
-            if fr.time is not None and round(fr.time, 2) in want:
-                res[round(fr.time, 2)] = fr.to_image()
-                if len(res) == len(want):
-                    break
+    for t, fr in key_frames(video):
+        if round(t, 2) in want:
+            res[round(t, 2)] = fr.to_image()
+            if len(res) == len(want):
+                break
     return res
 
 

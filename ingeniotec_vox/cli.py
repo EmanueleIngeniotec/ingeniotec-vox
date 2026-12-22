@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import __version__, pipeline_call, pipeline_lezione
 from .core import claude, env_check
+from .core.ingresso import RegistrazioneError
 from .core.jobs import emit
 from .docs.pdf import PdfError
 
@@ -90,6 +91,8 @@ def main(argv: list[str] | None = None) -> int:
         return _fail(ERR_CLAUDE, "claude", f"{exc}")
     except PdfError as exc:
         return _fail(ERR_WORD, "word", f"{exc} Chiudere eventuali finestre di Word bloccate e riprendere.")
+    except RegistrazioneError as exc:
+        return _fail(ERR_ALTRO, "registrazione", str(exc))
     except Exception as exc:
         import traceback
         traceback.print_exc()

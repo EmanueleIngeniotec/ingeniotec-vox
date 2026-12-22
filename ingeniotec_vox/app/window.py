@@ -21,7 +21,8 @@ from . import nomi, runner, supporto
 from .runner import ERRORS, PHASES, Runner
 from .theme import THEMES, apply_style, col, qcol, saved_theme
 
-VIDEO_FILTER = "Video (*.mp4 *.mkv *.mov *.avi *.webm *.m4v);;Tutti i file (*)"
+VIDEO_FILTER = ("Registrazioni (*.mp4 *.mkv *.mov *.avi *.webm *.m4v *.wmv *.ts *.flv *.m4a *.mp3 *.wav *.ogg "
+                "*.opus *.aac *.flac *.wma);;Tutti i file (*)")
 STATI = {"completato": "Completato", "in corso": "Interrotto", "interrotto": "Interrotto",
          "limite": "In attesa (limite Claude)", "errore": "Errore"}
 
@@ -315,7 +316,7 @@ class MainWindow(QMainWindow):
         modes.addStretch(1)
         form.addRow("Cosa produrre:", modes)
         self.video = FileField("Scegli la registrazione", VIDEO_FILTER,
-                               placeholder="Trascina qui il video o premi «Scegli…»")
+                               placeholder="Trascina qui la registrazione o premi «Scegli…»")
         self.video.changed.connect(lambda *_: self._validate())
         form.addRow("Registrazione:", self.video)
 
@@ -842,7 +843,7 @@ class MainWindow(QMainWindow):
                 it.setText(f"✖   {self.phases[self.cur_phase][0]}")
                 it.setForeground(qcol('error'))
             self.status.setText(text)
-            self.btn_retry.setVisible(kind != "ambiente")
+            self.btn_retry.setVisible(kind not in ("ambiente", "registrazione"))
             self.btn_log.setVisible((self.job_dir / "_lavoro" / "vox.log").is_file())
             self.btn_folder.setVisible(self.job_dir.is_dir())
             self.btn_report.setVisible(kind != "annullato")
