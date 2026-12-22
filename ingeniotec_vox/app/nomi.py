@@ -13,9 +13,11 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QGridLayout, QLabel,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
+from ..core import rubrica as rub
 from ..core.diarize import MIN_VOICE
-from ..core.jobs import writable
+from ..core.jobs import RECORD, writable
 from ..pipeline_call import CORREZIONI, RUBRICA
+from .widgets import Combo, fit
 
 KEEP = "(lascia com'è)"
 NONE = "(nessuno – non identificata)"
@@ -60,8 +62,10 @@ class NamesDialog(QDialog):
         corr = (_load(self.work, CORREZIONI) or {}).get("voci", {})
 
         people = [p["nome"] for p in part["partecipanti"]]
-        book = (_load(self.work, RUBRICA) or {}).get("persone", [])
-        for n in [*nomi["persone"], *(p["nome"] for p in book)]:
+        book = rub.pulita(_load(self.work, RUBRICA) or {})
+        rec = (_load(self.work, RECORD) or {}).get("opzioni", {}).get("chi_registra") or ""
+        labels = [*people, *(n for n in nomi["persone"] if n), rec]
+        for n in [*nomi["persone"], *(p["nome"] for p in book["persone"])]:
             if n not in people:
                 people.append(n)
 
@@ -93,7 +97,12 @@ class NamesDialog(QDialog):
                                   for s in longest)
             grid.addWidget(QLabel(vid), row, 0)
             grid.addWidget(QLabel(f"{v['secondi'] / 60:.1f} min"), row, 1)
-            shown = current or "non identificata"
+            # il nome come esce nel report, completato dalla rubrica quando è certo
+            shown = rub.completo(current, book, labels) if current and not mixed else current
+            shown = shown or "non identificata"
+            maybe = rub.proposta(current, book, labels) if current and not mixed else ""
+            if maybe:
+                shown += f"<br><i>(in rubrica: {maybe}? Se è lui o lei, sceglilo a destra)</i>"
             if mixed:
                 shown += "<br><i>(due persone con voce simile)</i>"
             if info.get("modo") == "microfono":
@@ -114,7 +123,7 @@ class NamesDialog(QDialog):
                 b.clicked.connect(lambda _=False, p=self.work / "voci_fogli" / sheet, t=vid:
                                   SheetViewer(p, f"Campioni della voce {t}", self).exec())
                 grid.addWidget(b, row, 4)
-            cb = QComboBox()
+            cb = Combo()
             cb.setEditable(True)
             cb.addItems([KEEP, *people, NONE])
             cb.setMinimumWidth(220)
@@ -136,7 +145,7 @@ class NamesDialog(QDialog):
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
-        self.resize(1150, min(160 + 90 * row, 800))
+        fit(self, 1150, min(160 + 90 * row, 800))
 
     def corrections(self) -> dict:
         out = {}
@@ -144,9 +153,8 @@ class NamesDialog(QDialog):
             text = cb.currentText().strip()
             if not text or text == KEEP:
                 continue
-            name = "" if text == NONE else text
-            if name != current:
-                out[vid] = name
+            # anche se è il nome che c'era: scegliendolo lo si conferma (non è più «incerto»)
+            out[vid] = "" if text == NONE else text
         return out
 
     def _save(self) -> None:

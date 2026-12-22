@@ -46,7 +46,7 @@ def run(*changes):
 def test_elenco_completo() -> None:
     codes = verifica.elenco(REP)
     assert set(codes) == {"O1", "S1", "D1", "D2", "Z1", "P1", "A1", "A1.1", "A1.2", "I1.1", "I1.2", "R1", "R2",
-                          "T1"}, sorted(codes)
+                          "T1", "N0", "N1"}, sorted(codes)
 
 
 def test_correzione_con_citazione_vera() -> None:
@@ -74,6 +74,15 @@ def test_intervento_di_un_altro() -> None:
     assert who == {"Persona A": ["Chiede i tempi (da verificare)"], "Persona B": ["Manda la planimetria"]}, who
     r, _ = run(ch("I1.1", testo="x", chi="Uno Sconosciuto", citazione=q))
     assert [len(p["contributi"]) for p in r["interventi"]] == [1], "persona non presente: si toglie"
+    _, done = run(ch("I1.1", testo="x", chi="un partecipante", citazione=q))
+    assert done[0]["esito"] == "tolto"
+    for who in ("B", "PERSONA B [EXT]", "Persona B (Azienda Y)"):       # nome scritto in altro modo
+        r, _ = run(ch("I1.1", testo="Manda la planimetria", chi=who, citazione=q, min="0:03:00"))
+        assert r["interventi"][1] == {"persona": "Persona B", "contributi":
+                                      [{"testo": "Manda la planimetria", "min": "0:03:00"}]}, who
+    r, _ = run(ch("I1.1", testo="Propone 25", chi="A (Azienda X)", citazione=q))
+    assert r["interventi"][0]["contributi"][0]["testo"] == "Propone 25 (da verificare)" or \
+        r["interventi"][0]["contributi"][0]["testo"] == "Propone 25", "stessa persona: resta al suo posto"
 
 
 def test_ruoli_e_sigle_non_sostenuti() -> None:
@@ -85,7 +94,46 @@ def test_ruoli_e_sigle_non_sostenuti() -> None:
 def test_codici_sbagliati_o_doppi() -> None:
     r, done = run(ch("Q9"), ch("D7", "da_verificare"), ch("S1", "da_verificare"), ch("S1", "da_verificare"),
                   ch("", "da_verificare"))
-    assert len(done) == 1 and r["sintesi"][0].count("da verificare") == 1
+    assert [d["esito"] for d in done] == ["ignorata", "ignorata", "da_verificare", "ignorata", "ignorata"]
+    assert r["sintesi"][0].count("da verificare") == 1
+    r, done = run(ch("[D1]", testo="Cavi da 25 mm²", citazione="per i cavi mettiamo il venticinque, non il sedici",
+                     min="9:99:99"))
+    assert r["decisioni"][0] == {"testo": "Cavi da 25 mm²", "min": "0:01:00"}, "minuto impossibile ignorato"
+    r, _ = run(ch("Z1", testo="Inviare la planimetria", chi="-", citazione="la planimetria la mando io entro giovedì"))
+    assert r["azioni"][0]["chi"] == "Persona A", "«-» non svuota il responsabile"
+
+
+def test_numeri() -> None:
+    n = verifica.numeri
+    assert n("trentacinque, quarantuno e settantotto") == {35, 41, 78} and n("duemilatrentuno") == {2031}
+    assert n("48.000 m², 3,5 %, 0,6 kg") == {48000, 3.5, 0.6} and n("tre e mezzo per cento, 3 e mezzo") == {3.5}
+    assert n("tre virgola cinque") == {3.5} and n("thirty five chairs at nine tables") == {35, 9}
+    assert n("centoquarantacinque metri, trecento, mille") == {145, 300, 1000}
+    assert n("[0:12:30] un quadro, una linea, sei d'accordo?") == set(), n("[0:12:30] un quadro, una linea, sei")
+    assert n("centrale, cento, venticello, ottimo, dieta, treno, centro") == {100}, n("centrale cento treno centro")
+
+
+def test_numero_cambiato_nella_citazione() -> None:
+    """Una citazione giusta al 90 % con il numero sbagliato non è una prova."""
+    r, done = run(ch("D1", testo="Cavi da 50 mm²", citazione="per i cavi mettiamo il cinquanta, non il sedici"))
+    assert done[0]["esito"] == "da_verificare" and "50" not in r["decisioni"][0]["testo"]
+    r, done = run(ch("D1", testo="Cavi da 240 mm²", citazione="per i cavi mettiamo il venticinque, non il sedici"))
+    assert done[0]["esito"] == "da_verificare", "numero del testo nuovo mai detto"
+    _, done = run(ch("S1", testo="Si sostituiscono 12 macchine.", citazione="le macchine da sostituire sono dodici"))
+    assert done[0]["esito"] == "correggere", "12 e dodici sono lo stesso numero"
+
+
+def test_titoli() -> None:
+    q = "per i cavi mettiamo il venticinque, non il sedici"
+    r, _ = run(ch("N1", testo="Sezione dei cavi", citazione=q), ch("N0", "da_verificare"))
+    assert r["argomenti"][0]["titolo"] == "Sezione dei cavi" and r["titolo"] == "Prova"
+
+
+def test_indizi_di_parole_mai_dette() -> None:
+    seg = [{"start": 100, "end": 110, "text": "lì c'è un serbatoio, e poi quella parte blu"}]
+    assert verifica.non_dette("Serbatoio esistente nell'area blu centrale (min. 0:01:45)", seg) == \
+        ["esistente", "centrale"]
+    assert verifica.non_dette("Quadro nuovo", seg) == [], "senza minuto nessun indizio"
 
 
 BOOK = {"persone": [{"visto": "Rossi M (Guest)", "nome": "Mario Rossi", "azienda": "Azienda X", "ruolo": "DL"},
@@ -94,13 +142,56 @@ BOOK = {"persone": [{"visto": "Rossi M (Guest)", "nome": "Mario Rossi", "azienda
         "sigle": [{"sigla": "ABC", "significato": "Edificio servizi"}]}
 
 
-def test_abbinamento_solo_se_unico() -> None:
-    f = rub.completo
-    assert f("Rossi M", BOOK) == "Mario Rossi" and f("ROSSI Mario [EXT]", BOOK) == "Mario Rossi"
-    assert f("Mario", BOOK) == "Mario Rossi" and f("Marco", BOOK) == "Marco", "due Marco: resta com'è"
-    assert f("Verdi", BOOK) == "Marco Verdi" and f("Luca", BOOK) == "Luca" and f("", BOOK) == ""
-    assert f("Mario", BOOK, ["Mario", "Mario Neri"]) == "Mario", "un altro Mario in call: non si sceglie"
-    assert f("Marco Neri", BOOK) == "Marco Neri", "cognome diverso"
+def book(*people) -> dict:
+    """«Nome Cognome» oppure («Nome Cognome», «come appare»)."""
+    rows = [p if isinstance(p, tuple) else (p, "") for p in people]
+    return rub.pulita({"persone": [{"nome": n, "visto": v, "azienda": "Azienda X"} for n, v in rows]})
+
+
+MR, MV = "Mario Rossi", "Marco Verdi"
+# etichetta, altri nomi in call, rubrica, nome nel report, proposta in «Correggi nomi»
+ABBINAMENTI = [
+    (MR, [], [MR], MR, ""), ("Rossi Mario", [], [MR], MR, ""), ("Rossi, Mario", [], [MR], MR, ""),
+    ("Rossi Mario (Guest)", [], [MR], MR, ""), ("[EXT] Mario Rossi", [], [MR], MR, ""),
+    ("Mario Rossi (Tu)", [], [MR], MR, ""), ("Mario Rossi - ACME", [], [MR], MR, ""),
+    ("Rossi Mario ACME", [], [(MR, "Rossi Mario ACME")], MR, ""),
+    ("Rossi Mario ACME", [], [MR], "Rossi Mario ACME", ""),
+    ("NICOLO FERRE", [], ["Nicolò Ferré"], "Nicolò Ferré", ""),
+    ("Anna D’Angelo", [], ["Anna D'Angelo"], "Anna D'Angelo", ""),
+    (MR, [], ["Mario Luca Rossi"], "Mario Luca Rossi", ""),
+    ("Mario Luca Rossi", [], [MR], "Mario Luca Rossi", ""),
+    (MR, [], [MR, "Mario Luca Rossi"], MR, None), (MR, [], ["Mario Rossi Bianchi"], MR, "Mario Rossi Bianchi"),
+    ("Maria Grazia", [], ["Maria Grazia Neri"], "Maria Grazia", "Maria Grazia Neri"),
+    ("Mario", ["Mario Bianchi"], [(MR, "Rossi, Mario")], "Mario", ""),
+    ("Marco", [], [MV], "Marco", MV), ("Marco", [], [(MV, "Marco")], "Marco", MV),
+    ("Marco", ["Marco Neri"], [(MV, "Marco")], "Marco", ""), ("Marco", ["Neri Marco (Guest)"], [MV], "Marco", ""),
+    ("Marco", [], [MV, "Marco Neri"], "Marco", ""), ("Rossi", [], [MR], "Rossi", MR),
+    ("Rossi", [], [MR, "Anna Rossi"], "Rossi", ""), ("Anna Rossi", [], [MR], "Anna Rossi", ""),
+    ("Mario Bianchi", [], [MR], "Mario Bianchi", ""), ("M. Rossi", [], [MR], "M. Rossi", MR),
+    ("Marco V.", [], [MV], "Marco V.", MV), ("MR", [], [MR], "MR", ""),
+    ("Sala riunioni 2", [], [(MR, "Sala riunioni 2")], "Sala riunioni 2", MR),
+    (MR, ["Mario Luca Rossi"], ["Mario Luca Rossi"], MR, None),
+    ("De Luca Marco", [], ["Marco De Luca"], "Marco De Luca", ""), ("Luca", [], ["Marco De Luca"], "Luca", "Marco De Luca"),
+    ("", [], [MR], "", ""),
+]
+
+
+def test_abbinamento_mai_un_cognome_non_visto() -> None:
+    for name, others, people, want, maybe in ABBINAMENTI:
+        b = book(*people)
+        assert rub.completo(name, b, others) == want, (name, others, people, rub.completo(name, b, others))
+        if maybe is not None:
+            assert rub.proposta(name, b, others) == maybe, (name, others, people, rub.proposta(name, b, others))
+
+
+def test_rete_di_sicurezza_sul_testo() -> None:
+    """Claude scrive «Marco Verdi» ma in call si è visto e sentito solo «Marco»."""
+    b = book(MV, MR, "Andrea Esempini")
+    rep = {"partecipanti": [{"nome": MV, "ruolo": "Azienda X"}, {"nome": MR, "ruolo": "Azienda X"}],
+           "sintesi": ["Marco Verdi e Mario Rossi sentono Andrea Esempini."]}
+    hit = rub.cautela(rep, b, ["Marco", MR], "allora Marco puoi chiedere a Andrea Esempin")
+    assert hit == [MV] and rep["sintesi"] == ["Marco e Mario Rossi sentono Andrea Esempini."], (hit, rep)
+    assert rep["partecipanti"][0] == {"nome": "Marco", "ruolo": ""} and rep["partecipanti"][1]["ruolo"]
 
 
 def test_salva_e_rilegge() -> None:

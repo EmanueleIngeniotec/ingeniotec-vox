@@ -13,6 +13,10 @@ SPARSE_KEYS = 15.0      # s: con i fotogrammi chiave più radi di così si decod
 SPARSE_STEP = 5.0       # … e se ne guarda uno ogni 5 s
 FAR_START = 60.0        # s: un file che «comincia» così tardi ha solo l'orologio spostato
 GAP = 0.2               # s: buco nei tempi dell'audio da riempire con silenzio
+JUMP = 5.0              # s: un salto più lungo nei tempi si accetta solo se dura almeno …
+JUMP_CONFIRM = 10.0     # … questi secondi di audio (un blocco del file con il tempo rovinato è più corto)
+KEY_STEP = 1.0          # s: con più fotogrammi chiave al secondo (MJPEG, montaggi) ne basta uno
+GROWING_WAIT = 1.5      # s: se in questo tempo il file cresce, la registrazione non è finita
 XCORR_LAG = 800         # campioni (50 ms): ritardo massimo tra le tracce nel confronto
 LOW_LEVEL = -32.0       # dBFS (95° percentile al secondo): sotto, l'audio è basso e si alza …
 TARGET_LEVEL = -20.0    # … fino a questo livello
@@ -20,6 +24,13 @@ MAX_GAIN = 45.0         # dB
 SILENT = -75.0          # dBFS: traccia muta
 
 NO_VIDEO = "la registrazione contiene solo l'audio: niente schermate e nomi ricavati solo da ciò che si dice"
+
+MIXER = ("Per le prossime registrazioni guarda in OBS il Mixer audio: ci devono essere «Audio del desktop» e "
+         "«Microfono/disp. ausiliario», e le barre devono muoversi mentre si parla.")
+NO_AUDIO = ("Il file scelto non ha audio, o non è una registrazione: Vox non può ricavarne un report. " + MIXER)
+NO_SPEECH = ("In questa registrazione non si sente parlare nessuno: Vox non può ricavarne un report. Riascoltala: "
+             "se le voci ci sono ma sono debolissime, il microfono o l'audio del desktop non erano quelli giusti. "
+             + MIXER)
 
 
 class RegistrazioneError(RuntimeError):
@@ -32,6 +43,11 @@ def open_media(path: Path):
 
     try:
         return av.open(str(path))
+    except PermissionError as exc:
+        raise RegistrazioneError(
+            f"Il file «{Path(path).name}» è in uso da un altro programma, oppure non hai il permesso di "
+            "leggerlo. Chiudi il programma che lo sta usando (OBS, un lettore video, la copia in corso) "
+            "e riprova.") from exc
     except (av.error.FFmpegError, OSError) as exc:
         raise RegistrazioneError(
             f"Il file «{Path(path).name}» non si apre: è rovinato, incompleto o non è una registrazione. "
@@ -42,11 +58,21 @@ def open_media(path: Path):
 
 def video_stream(container):
     """La traccia video, esclusa la copertina che alcuni file audio portano con sé (None se non c'è)."""
+    from av.stream import Disposition
+
     for st in container.streams.video:
-        if "attached_pic" in str(getattr(st, "disposition", "")).lower():
+        # senza decodificatore (`codec_context` assente) il video non si può leggere: resta l'audio
+        if st.disposition & Disposition.attached_pic or st.codec_context is None:
             continue
         return st
     return None
+
+
+def picture(frame):
+    """Fotogramma → immagine PIL, raddrizzata se il file dice che è ruotata (telefono in verticale)."""
+    im = frame.to_image()
+    turn = getattr(frame, "rotation", 0) or 0
+    return im.rotate(turn, expand=True) if turn else im
 
 
 def has_video(path: Path) -> bool:
@@ -62,9 +88,10 @@ def time_origin(container) -> float:
 
 # ---------------------------------------------------------------- audio
 
-def _decode_track(path: Path, track: int, limit: int | None):
+def _decode_track(path: Path, track: int, limit: int | None, left: bool = False):
     """Traccia audio → mono float32 a 16 kHz, allineata ai tempi del file: i pacchetti rovinati si
-    saltano e i buchi diventano silenzio, così la voce resta in sincrono con il video."""
+    saltano e i buchi diventano silenzio, così la voce resta in sincrono con il video.
+    `left`: solo il canale sinistro (stereo in controfase, che in mono si annulla)."""
     import av
     import numpy as np
 
@@ -74,15 +101,55 @@ def _decode_track(path: Path, track: int, limit: int | None):
         nonlocal total
         for out in frames:
             arr = out.to_ndarray().reshape(-1)
+            if left:
+                arr = arr[::2].copy()
             chunks.append(arr)
             total += arr.size
+
+    def new_resampler():
+        return av.AudioResampler(format="s16", layout="stereo" if left else "mono", rate=SAMPLE_RATE)
 
     with open_media(path) as c:
         st = c.streams.audio[track]
         origin = time_origin(c)
-        resampler = av.AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
+        resampler = new_resampler()
         fed = 0.0       # secondi di audio dati finora al convertitore, silenzio compreso
         fmt = None
+        waiting: list = []      # fotogrammi dopo un salto lungo, in attesa di conferma
+
+        def feed(fr, t) -> None:
+            nonlocal resampler, fed, fmt, total
+            key = (fr.format.name, fr.layout.name, fr.sample_rate)
+            if fmt is not None and key != fmt:      # formato cambiato a metà registrazione
+                add(resampler.resample(None))
+                resampler = new_resampler()
+            fmt = key
+            if t is not None and t - fed > GAP:
+                add(resampler.resample(None))
+                resampler = new_resampler()
+                hole = max(0, round(t * SAMPLE_RATE) - total)
+                chunks.append(np.zeros(hole, np.int16))
+                total += hole
+                fed = t
+            fed += fr.samples / fr.sample_rate
+            fr.pts = None
+            try:
+                add(resampler.resample(fr))
+            except av.error.FFmpegError:    # intestazione rovinata: formato impossibile
+                resampler = new_resampler()
+                fed = total / SAMPLE_RATE
+
+        def settle() -> None:
+            """Salto lungo vero (tempi coerenti per `JUMP_CONFIRM` s) → silenzio; altrimenti è il
+            tempo di un blocco rovinato e l'audio prosegue da dov'era."""
+            nonlocal waiting
+            held, waiting = waiting, []
+            if not held:
+                return
+            lasted = sum(fr.samples / fr.sample_rate for _, fr in held[:-1])
+            real = abs((held[-1][0] - held[0][0]) - lasted) < 1.0
+            for t, fr in held:
+                feed(fr, t if real or abs(t - fed) < JUMP else None)
         packets = c.demux(st)
         while limit is None or total < limit:
             try:
@@ -96,27 +163,18 @@ def _decode_track(path: Path, track: int, limit: int | None):
             except av.error.FFmpegError:
                 continue
             for fr in decoded:
-                key = (fr.format.name, fr.layout.name, fr.sample_rate)
                 if not fr.samples or not fr.sample_rate:
                     continue
-                if fmt is not None and key != fmt:      # formato cambiato a metà registrazione
-                    add(resampler.resample(None))
-                    resampler = av.AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
-                fmt = key
-                if fr.time is not None and fr.time - origin - fed > GAP:
-                    add(resampler.resample(None))
-                    resampler = av.AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
-                    hole = max(0, round((fr.time - origin) * SAMPLE_RATE) - total)
-                    chunks.append(np.zeros(hole, np.int16))
-                    total += hole
-                    fed = fr.time - origin
-                fed += fr.samples / fr.sample_rate
-                fr.pts = None
-                try:
-                    add(resampler.resample(fr))
-                except av.error.FFmpegError:    # intestazione rovinata: formato impossibile
-                    resampler = av.AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
-                    fed = total / SAMPLE_RATE
+                t = fr.time - origin if fr.time is not None else None
+                if waiting:
+                    waiting.append((t if t is not None else waiting[-1][0], fr))
+                    if sum(f.samples / f.sample_rate for _, f in waiting) >= JUMP_CONFIRM:
+                        settle()
+                elif t is not None and t - fed > JUMP and total:
+                    waiting = [(t, fr)]
+                else:
+                    feed(fr, t)
+        settle()
         try:
             add(resampler.resample(None))
         except av.error.FFmpegError:
@@ -178,11 +236,11 @@ def _speech_audio(path: str, _mtime: float, limit: int | None):
         n = len(c.streams.audio)
     if not n:
         raise RegistrazioneError(
-            "La registrazione non ha audio: Vox non può ricavarne un report. In OBS controlla che nel "
-            "Mixer audio ci siano «Audio del desktop» e «Mic/Aux» e che le tracce siano spuntate.")
-    tracks, db, live = [], [], []
+            NO_AUDIO)
+    tracks, db, live, read = [], [], [], False
     for k in range(n):
         x = _decode_track(Path(path), k, limit)
+        read = read or len(x) > 0
         lev = levels(x)
         db.append(float(np.percentile(lev, 95)))
         # chi registra può parlare per pochi secondi in un'ora: conta il quinto secondo più forte
@@ -197,10 +255,19 @@ def _speech_audio(path: str, _mtime: float, limit: int | None):
             x = x[:0]
         tracks.append(x)
     info = {"tracce": n, "livelli_db": [round(d, 1) for d in db], "sommate": False, "guadagno_db": 0.0}
+    if not live and not limit:      # stereo in controfase: in mono si annulla, un canale solo si sente
+        for k in range(n):
+            x = _decode_track(Path(path), k, limit, left=True)
+            if len(x) and float(np.percentile(levels(x), 95)) > SILENT:
+                tracks[k], db[k] = x, float(np.percentile(levels(x), 95))
+                live.append(k)
+                break
     if not live:
-        raise RegistrazioneError(
-            "L'audio della registrazione è muto. In OBS controlla «Audio del desktop» e «Mic/Aux» nel "
-            "Mixer audio (le barre devono muoversi mentre si parla).")
+        if not read:
+            raise RegistrazioneError(
+                "L'audio di questa registrazione è in un formato che Vox non sa leggere. Aprila con VLC "
+                "(menu Media → Converti) e salvala in MP4, poi riprova.")
+        raise RegistrazioneError("L'audio della registrazione è muto: Vox non può ricavarne un report. " + MIXER)
 
     # la traccia che contiene già tutte le altre (con la guida di Vox è la 1); altrimenti la somma
     base = next((b for b in live if not any(_lacks(tracks[b], tracks[k]) for k in live if k != b)), None)
@@ -293,13 +360,21 @@ def key_frames(path: Path):
             st.thread_type = "AUTO"
         else:
             st.codec_context.skip_frame = "NONKEY"
-        due = -1.0
+        due = float("-inf")
         packets = c.demux(st)
         while True:
             try:
                 packet = next(packets)
             except (StopIteration, av.error.FFmpegError):
                 return
+            # solo i pacchetti chiave: VP9 ignora `skip_frame` e decodificherebbe tutto (ore per un'ora)
+            if not sparse and packet.size and not packet.is_keyframe:
+                continue
+            if not sparse and packet.size and packet.pts is not None:
+                at = float(packet.pts * packet.time_base)
+                if at < due:
+                    continue
+                due = at + KEY_STEP - 0.05
             try:
                 decoded = packet.decode()
             except av.error.FFmpegError:
@@ -317,21 +392,33 @@ def key_frames(path: Path):
 
 def probe(path: Path) -> dict:
     """Caratteristiche del file e avvisi (checkpoint `ingresso.json`)."""
+    import time
+
     warn = []
+    size = Path(path).stat().st_size
+    if time.time() - Path(path).stat().st_mtime < 120:      # appena scritto: è ancora in corso?
+        time.sleep(GROWING_WAIT)
+        if Path(path).stat().st_size != size:
+            raise RegistrazioneError(
+                "La registrazione è ancora in corso, o la copia del file non è finita: ferma la "
+                "registrazione (o aspetta la fine della copia) e riprova.")
     with open_media(path) as c:
         st = video_stream(c)
-        out = {"durata": round((c.duration or 0) / 1e6, 1), "tracce_audio": len(c.streams.audio),
-               "video": None}
+        out = {"durata": round((c.duration or 0) / 1e6, 1), "dimensione": size,
+               "tracce_audio": len(c.streams.audio), "video": None}
+        if st is None and any(s.codec_context is None for s in c.streams.video):
+            warn.append("il video è in un formato che Vox non sa leggere: usato solo l'audio")
+        if not c.duration and Path(path).suffix.lower() != ".webm":
+            warn.append("il file non è stato chiuso bene: la fine della registrazione può mancare")
         if not c.streams.audio:
             raise RegistrazioneError(
-                "La registrazione non ha audio: Vox non può ricavarne un report. In OBS controlla che "
-                "nel Mixer audio ci siano «Audio del desktop» e «Mic/Aux» e che le tracce siano spuntate.")
+                NO_AUDIO)
         if st is not None:
             cc = st.codec_context
             out["video"] = {"larghezza": cc.width, "altezza": cc.height}
     if out["video"]:
         out["video"]["fotogrammi_chiave_s"] = round(key_interval(str(path)), 1)
-        if out["video"]["altezza"] < 700:
+        if min(out["video"]["altezza"], out["video"]["larghezza"]) < 700:
             warn.append(f"video a bassa risoluzione ({out['video']['larghezza']}×{out['video']['altezza']}): "
                         "nomi e disegni condivisi si leggono peggio")
     else:

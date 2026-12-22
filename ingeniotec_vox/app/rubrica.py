@@ -1,5 +1,9 @@
 """Finestra «Rubrica»: persone e sigle di un progetto, da scrivere o incollare da Excel."""
 
+import csv
+import io
+import re
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel,
@@ -7,11 +11,22 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QHBoxLayo
                                QTabWidget, QVBoxLayout, QWidget)
 
 from ..core import rubrica as rub
+from .widgets import fit
 
 PERSONE = [("visto", "Nome in Teams o Meet"), ("nome", "Nome completo"),
            ("azienda", "Azienda"), ("ruolo", "Ruolo")]
 SIGLE = [("sigla", "Sigla"), ("significato", "Significato")]
 RIGHE_VUOTE = 8
+
+
+TITOLI = re.compile(r"(nome|cognome|persona|partecipante|azienda|societ[aà]|ditta|impresa|ruolo|qualifica|"
+                    r"funzione|mansione|sigla|abbreviazione|significato|descrizione|mail|e-mail|telefono)\b", re.I)
+
+
+def _titles(row: list[str]) -> bool:
+    """La prima riga copiata da Excel è l'intestazione: tutte le celle piene sono titoli di colonna."""
+    cells = [c for c in row if c.strip()]
+    return len(cells) > 1 and all(TITOLI.match(c.strip()) for c in cells)
 
 
 class Table(QTableWidget):
@@ -38,17 +53,19 @@ class Table(QTableWidget):
             super().keyPressEvent(e)
 
     def paste(self, text: str) -> None:
-        lines = [x.split("\t") for x in text.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n").split("\n")]
+        # Excel mette tra virgolette le celle con un a capo o con virgolette: le legge `csv`
+        lines = [[" ".join(c.split()) for c in row] for row in
+                 csv.reader(io.StringIO(text.replace("\r\n", "\n").replace("\r", "\n")), delimiter="\t")]
         r0, c0 = max(self.currentRow(), 0), max(self.currentColumn(), 0)
         # chi copia da Excel prende spesso anche la riga dei titoli
-        if lines and [x.strip().casefold() for x in lines[0]] == [t.casefold() for t in self.titles[c0:c0 + len(lines[0])]]:
+        if lines and _titles(lines[0]):
             lines = lines[1:]
         if r0 + len(lines) + 1 > self.rowCount():
             self.setRowCount(r0 + len(lines) + RIGHE_VUOTE)
         for r, cells in enumerate(lines, r0):
             for c, v in enumerate(cells, c0):
                 if c < self.columnCount():
-                    self.setItem(r, c, QTableWidgetItem(" ".join(v.strip().strip('"').split())))
+                    self.setItem(r, c, QTableWidgetItem(v))
 
     def rows(self) -> list[dict]:
         if self.state() == QTableWidget.EditingState:      # cella ancora aperta: il testo si tiene
@@ -68,6 +85,9 @@ class RubricaDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Rubrica del progetto")
         self.name = self.old = name
+        if rub.rotta(name):     # aprirla vuota e salvarla la cancellerebbe
+            QMessageBox.warning(parent, "Rubrica", f"Il file della rubrica «{name}» non si legge. Se la salvi "
+                                "di nuovo, quella vecchia va persa.")
         data = rub.carica(name)
         lay = QVBoxLayout(self)
         intro = QLabel(
@@ -109,7 +129,7 @@ class RubricaDialog(QDialog):
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
-        self.resize(860, 520)
+        fit(self, 860, 520)
 
     def _save(self) -> None:
         name = rub.nome_valido(self.title.text())

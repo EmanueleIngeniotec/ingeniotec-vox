@@ -91,6 +91,52 @@ def test_guida_pagina_giusta() -> None:
         assert guida.SEZIONE_OBS in doc[guida.pagina(pdf, guida.SEZIONE_OBS) - 1].get_text()
 
 
+def test_gia_impostato_obs() -> None:
+    w = main_window()
+    w.settings.remove(guida.VISTA)
+    answer("Ho già impostato OBS")
+    w.first_start()
+    w.first_start()                     # non torna
+
+
+def test_sta_su_un_portatile() -> None:
+    """1366×768 al 125 %: circa 535 punti utili in altezza."""
+    w = main_window()
+    for lesson in (False, True):
+        w.rb_lesson.setChecked(lesson)
+        w.update_banner.setText("È disponibile la versione 9.9")
+        w.update_banner.show()
+        for page in (0, 1):
+            w.stack.setCurrentIndex(page)
+            w.show()
+            w.resize(1000, 520)
+            app.processEvents()
+            assert w.height() <= 535, (lesson, page, w.height())
+            shot(w, f"portatile_{int(lesson)}{page}")
+            if page == 0:       # niente schiacciato: ciò che non sta si raggiunge scorrendo
+                assert w.start_btn.height() >= w.start_btn.sizeHint().height() - 1
+                assert w.recorder.isHidden() or w.recorder.height() >= w.recorder.sizeHint().height() - 1
+    w.hide()
+
+
+def test_pulsanti_in_italiano() -> None:
+    from ingeniotec_vox.app.main import italian
+    italian(app)
+    box = QMessageBox(QMessageBox.Question, "", "", QMessageBox.Yes | QMessageBox.No)
+    assert sorted(b.text().replace("&", "") for b in box.buttons()) == ["No", "Sì"]
+
+
+def test_niente_lavori_mentre_si_aggiorna_claude() -> None:
+    class Busy:
+        def poll(self):
+            return None
+    w = main_window()
+    w.claude_proc = Busy()
+    answer("OK")
+    w.launch(TMP / "x", {"tipo": "call", "video": "x.mkv"}, [])
+    assert w.runner is None and w.stack.currentIndex() == 0
+
+
 def test_rubrica_incolla_da_excel() -> None:
     d = RubricaDialog("")
     d.title.setText("Progetto di prova")
@@ -121,9 +167,9 @@ def test_rubrica_nel_lavoro() -> None:
     d, rec = w._new_record()
     assert rec["opzioni"]["rubrica"] == "Prova"
     args = runner.job_args(rec, d)
-    assert args[args.index("--rubrica") + 1] == "Prova"
+    assert "--rubrica=Prova" in args
     old = {**rec, "opzioni": {"chi_registra": "x"}}
-    assert "--rubrica" not in runner.job_args(old, d), "lavori della 0.1.4"
+    assert not any(a.startswith("--rubrica") for a in runner.job_args(old, d)), "lavori della 0.1.4"
     w.rb_lesson.setChecked(True)
     assert w.book_row.isHidden() and w.book_label.isHidden()
     w.rb_call.setChecked(True)
@@ -138,6 +184,56 @@ def test_avviso_aggiorna_claude() -> None:
         w._show_checks(checks)
         assert w.env_ok and not w.claude_update_btn.isHidden() and w.login_btn.isHidden()
         shot(w, "aggiorna_claude")
+
+
+def test_incolla_celle_difficili() -> None:
+    d = RubricaDialog("")
+    t = d.people
+    t.paste('Nome\tNome e cognome\tSocietà\tRuolo\r\n\tMario Rossi\t"Impresa ""Alfa"""\t"Direttore lavori\nstrutture"\r\n')
+    rows = [r for r in t.rows() if any(r.values())]
+    assert rows == [{"visto": "", "nome": "Mario Rossi", "azienda": 'Impresa "Alfa"',
+                     "ruolo": "Direttore lavori strutture"}], rows
+
+
+def test_rotella_non_cambia_i_nomi() -> None:
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from ingeniotec_vox.app.widgets import Combo
+    cb = Combo()
+    cb.addItems(["a", "b", "c"])
+    cb.show()
+    e = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, -120), Qt.NoButton, Qt.NoModifier,
+                    Qt.NoScrollPhase, False)
+    app.sendEvent(cb, e)
+    assert cb.currentIndex() == 0 and not e.isAccepted()
+
+
+def test_segnalazione_senza_contenuti() -> None:
+    """La issue è pubblica: solo tipo di errore, file e riga del programma."""
+    from urllib.parse import unquote_plus
+    from ingeniotec_vox.app import supporto
+    log = TMP / "vox.log"
+    log.write_text("\n".join([
+        "2026-01-02 10:00:00  Report di call da C:\\Users\\pippo\\Commessa Segreta\\call.mkv",
+        "2026-01-02 10:00:01    [D4] correggere: collaudo fallito per un errore di Mario Rossi",
+        "2026-01-02 10:00:02    Error Budget cliente Segreto - Report.pdf: 2 pagine",
+        "2026-01-02 10:00:03  ERRORE: FileNotFoundError: [WinError 3] Impossibile trovare il percorso: "
+        "'\\\\Server1\\Commessa Segreta\\Mario Rossi.docx'",
+        "Traceback (most recent call last):",
+        '  File "C:\\Users\\pippo\\x\\ingeniotec_vox\\pipeline_call.py", line 12, in run',
+        '    raise ValueError("Mario Rossi")',
+        "ValueError: Mario Rossi ha detto 100 euro",
+        "2026-01-02 10:00:04  ERRORE: KeyError: 'Mario Rossi'",
+        "2026-01-02 10:00:05  ERRORE: RegistrazioneError: Il file «Call Segreta.mkv» non si apre",
+        "2026-01-02 10:00:06  ERRORE: OSError: Z:\\Commessa Segreta\\a b.docx bloccato da Mario Rossi",
+    ]), "utf-8")
+    body = unquote_plus(supporto.issue_url(log, log, "lavoro call"))
+    for bad in ("Mario", "Rossi", "Segret", "pippo", "100 euro", "Server1", "collaudo"):
+        assert bad not in body, (bad, body)
+    for good in ("ERRORE: FileNotFoundError: [WinError 3]", "ingeniotec_vox/pipeline_call.py", "line 12, in run",
+                 "ERRORE: KeyError", "RegistrazioneError: Il file <…> non si apre"):
+        assert good in body, (good, body)
+    assert supporto.pulisci("L'audio dell'altro file non c'è") == "L'audio dell'altro file non c'è"
 
 
 def test_correggi_nomi_lavoro_vecchio_e_nuovo() -> None:
@@ -159,6 +255,8 @@ def test_correggi_nomi_lavoro_vecchio_e_nuovo() -> None:
     dlg = nomi.NamesDialog(d)
     cb = dlg.combos["V1"][0]
     assert cb.findText("Mario Rossi") > 0, "i nomi della rubrica sono proposti"
+    cb.setCurrentText("Persona A")
+    assert dlg.corrections() == {"V1": "Persona A"}, "confermare un nome incerto si salva"
     shot(dlg, "correggi_nomi")
 
 

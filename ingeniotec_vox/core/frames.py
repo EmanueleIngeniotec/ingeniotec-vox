@@ -13,7 +13,7 @@ al confine tra gli schermi l'immagine ha un salto netto (`split`).
 
 from pathlib import Path
 
-from .ingresso import key_frames, open_media, time_origin, video_stream
+from .ingresso import key_frames, open_media, picture, time_origin, video_stream
 
 SMALL = (96, 54)        # confronto su miniatura in scala di grigi
 PIXEL_DELTA = 24        # differenza minima di un pixel per contarlo come cambiato
@@ -113,6 +113,16 @@ def video_screens(video: Path) -> int:
     return split(sample_grays(video), n) if n > 1 else 1
 
 
+def _jpeg(img) -> bytes:
+    from io import BytesIO
+
+    if img.width > FULL_WIDTH:
+        img = img.resize((FULL_WIDTH, round(img.height * FULL_WIDTH / img.width)))
+    out = BytesIO()
+    img.convert("RGB").save(out, "JPEG", quality=85)
+    return out.getvalue()
+
+
 def candidates(video: Path, out_dir: Path, progress=None,
                max_candidates: int = MAX_CANDIDATES) -> list[dict]:
     """Salva i fotogrammi candidati in `out_dir` e ne restituisce l'elenco (vuoto se non c'è video)."""
@@ -134,10 +144,11 @@ def candidates(video: Path, out_dir: Path, progress=None,
             part = small[:, k * SMALL[0]:(k + 1) * SMALL[0]]
             score = 1.0 if last[k] is None else float((abs(part - last[k]) > PIXEL_DELTA).mean())
             if score >= CHANGED_SHARE and t - last_t[k] >= MIN_GAP:
-                image = image or fr.to_image()
+                image = image or picture(fr)
                 w = image.width / n
                 crop = image if n == 1 else image.crop((round(k * w), 0, round((k + 1) * w), image.height))
-                found.append({"t": round(t, 1), "score": round(score, 3), "image": crop,
+                # subito compresso: in 3 ore di 4K le immagini intere riempirebbero la memoria
+                found.append({"t": round(t, 1), "score": round(score, 3), "jpeg": _jpeg(crop),
                               **({"schermo": k + 1} if n > 1 else {})})
                 last[k], last_t[k] = part, t
         if progress and duration:
@@ -149,11 +160,8 @@ def candidates(video: Path, out_dir: Path, progress=None,
 
     result = []
     for n, f in enumerate(found, 1):
-        img = f.pop("image")
-        if img.width > FULL_WIDTH:
-            img = img.resize((FULL_WIDTH, round(img.height * FULL_WIDTH / img.width)))
         name = f"f{n:03d}_{hms(f['t']).replace(':', '-')}.jpg"
-        img.save(out_dir / name, quality=85)
+        (out_dir / name).write_bytes(f.pop("jpeg"))
         result.append({"id": f"f{n:03d}", "t": f["t"], "min": hms(f["t"]), "file": name,
                        "score": f["score"], **({"schermo": f["schermo"]} if "schermo" in f else {})})
     return result

@@ -11,6 +11,7 @@ in quel caso gli interventi si attribuiscono dal solo contenuto, come prima.
 import json
 import re
 import shutil
+import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -19,7 +20,7 @@ from pathlib import Path
 from . import __version__
 from .core import (affidabilita, claude, diarize, env_check, frames, ingresso, rubrica as rub, transcribe,
                    verifica)
-from .core.jobs import Job
+from .core.jobs import RECORD, Job
 from .docs import call_report, pdf
 from .profiles import Profile
 
@@ -51,21 +52,43 @@ def call_meta(video: Path) -> dict:
             "video": video.name}
 
 
+def call_id(video: Path) -> str:
+    """Sigla della registrazione, senza il nome del file (può citare clienti)."""
+    import hashlib
+    return hashlib.sha1(f"{video.name}|{video.stat().st_size}".encode()).hexdigest()[:12]
+
+
 def default_name(video: Path) -> str:
     meta = call_meta(video)
     return f"Call_{meta['iso']}_{meta['ora'].replace(':', '')}"
 
 
 def reset_from(job: Job, step: str, steps: dict = STEPS) -> None:
+    """Cancella i checkpoint da `step` in poi, dall'ultimo al primo: se un file è bloccato restano solo
+    fasi coerenti tra loro. L'intenzione si scrive prima (`rifai`), così la ripresa finisce il lavoro."""
     names = list(steps)
-    for s in names[names.index(step):]:
-        for item in steps[s]:
-            p = job.path(item)
+    job.record(rifai=step)
+    for s in reversed(names[names.index(step):]):
+        for item in reversed(steps[s]):
+            _remove(job.path(item))
+    job.record(rifai="")
+    job.log(f"Checkpoint cancellati dalla fase '{step}' in poi")
+
+
+def _remove(p: Path) -> None:
+    for attempt in range(4):
+        try:
             if p.is_dir():
                 shutil.rmtree(p)
             elif p.exists():
                 p.unlink()
-    job.log(f"Checkpoint cancellati dalla fase '{step}' in poi")
+            return
+        except OSError as exc:      # antivirus o sincronizzazione: spesso passa da solo
+            if attempt == 3:
+                raise ingresso.RegistrazioneError(
+                    f"Un file di questo lavoro è aperto in un altro programma ({p.name}): chiudilo e "
+                    "premi «Riprendi».") from exc
+            time.sleep(0.5)
 
 
 def split_blocks(segments: list[dict], seconds: float) -> list[list[dict]]:
@@ -172,7 +195,7 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
                 mic["impronta_non_aggiornata"] = (f"solo {secs:.0f} s di voce "
                                                   f"(servono {diarize.PRINT_SECONDS:.0f} s)")
             elif vec is not None:
-                mic["impronta_aggiornata"] = diarize.save_print(recorder, vec, secs)
+                mic["impronta_aggiornata"] = diarize.save_print(recorder, vec, secs, call_id(video))
         return res
 
     voci = job.step("voci.json", "Separazione delle voci", do_voci)
@@ -228,8 +251,9 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
     job.log(f"  parlato attribuito: {nomi['copertura']:.0%} · "
             + ", ".join(f"{n} {s / 60:.1f} min" for n, s in nomi["persone"].items()))
     unsure = nomi.get("incerti") or [False] * len(nomi["segmenti"])     # lavori fino alla 0.1.4
-    seen_names = [n for n in nomi["persone"] if n]
-    full = {n: rub.completo(n, book, seen_names) for n in seen_names} if book else {}
+    # chi c'è in call: riquadri, voci e chi registra, così due persone con lo stesso nome si vedono
+    labels = [p["nome"] for p in part["partecipanti"]] + [n for n in nomi["persone"] if n] + [recorder]
+    full = {n: rub.completo(n, book, labels) for n in nomi["persone"] if n} if book else {}
     for n, f in full.items():
         if f != n:
             job.log(f"  {n}: dalla rubrica, {f}")
@@ -287,28 +311,62 @@ def run(video: Path, out_root: Path, nome: str | None = None, *, with_transcript
         echo=print) -> list[Path]:
     video = Path(video).resolve()
     job = Job(Path(out_root) / (nome or default_name(video)), echo=echo, steps=STEPS)
-    if redo:
-        reset_from(job, redo)
+    before = job.load(RECORD) if job.has(RECORD) else {}
     job.record(tipo="call", video=str(video), esito="in corso", aggiornato=now(),
                opzioni={"trascrizione": with_transcript, "max_schermate": max_shots,
                         "blocco_min": block_minutes, "chi_registra": recorder, "rubrica": rubrica})
-    book = load_book(job, rubrica)
-    return guarded(job, lambda: _run(job, video, with_transcript, max_shots, block_minutes,
-                                     workers, model, recorder.strip(), book))
+
+    def go():
+        prepare(job, video, redo or before.get("rifai"), before, STEPS)
+        book = load_book(job, rubrica)
+        old = before.get("opzioni", {}).get("chi_registra")
+        if old is not None and old.strip() != recorder.strip() and job.has("nomi.json"):
+            job.log("«Chi registra» è cambiato: rifaccio nomi e report")
+            reset_from(job, "nomi")
+        return _run(job, video, with_transcript, max_shots, block_minutes, workers, model,
+                    recorder.strip(), book)
+    return guarded(job, go)
+
+
+def prepare(job: Job, video: Path, redo: str | None, before: dict, steps: dict) -> None:
+    """Prima di riusare le fasi già fatte: «Rifai» (anche uno interrotto a metà), un'altra registrazione
+    nella stessa cartella, o lo stesso file diventato più lungo (era ancora in corso)."""
+    first = next(iter(steps))
+    if redo in steps:
+        reset_from(job, redo, steps)
+        if redo == first:
+            return
+    if not job.has("trascrizione.json"):
+        return
+    size = job.load("ingresso.json").get("dimensione") if job.has("ingresso.json") else None
+    if size is not None and size != video.stat().st_size:
+        job.log("Il file della registrazione è cambiato dall'ultima volta: rifaccio tutto")
+        reset_from(job, first, steps)
 
 
 def load_book(job: Job, name: str) -> dict:
     """Rubrica scelta (nome, o percorso di un file .json). Vale quella aggiornata su questo PC; se non
     c'è più, o il lavoro viene da un altro PC, la copia salvata nel lavoro."""
-    if not name:
-        return rub.VUOTA
-    p = Path(name)
-    book = rub.leggi(p) if p.suffix.lower() == ".json" and p.is_file() else rub.carica(name)
+    saved = rub.pulita(job.load(RUBRICA)) if job.has(RUBRICA) else dict(rub.VUOTA)
+    book = dict(rub.VUOTA)
+    if name:
+        p = Path(name)
+        book = rub.leggi(p) if p.suffix.lower() == ".json" and p.is_file() else rub.carica(name)
+        shown = p.stem if p.suffix.lower() == ".json" else name
+        if not (book["persone"] or book["sigle"]) and (saved["persone"] or saved["sigle"]):
+            book = saved
+            job.log(f"Rubrica «{shown}» non trovata: uso la copia salvata nel lavoro")
+        elif not (book["persone"] or book["sigle"]):
+            job.log(f"ATTENZIONE: la rubrica «{shown}» è vuota, non esiste o non si legge: il report si fa senza")
+        job.log(f"Rubrica «{shown}»: {len(book['persone'])} persone, {len(book['sigle'])} sigle")
+    if book != saved and job.has("nomi.json"):
+        # nomi vecchi e nuovi nello stesso report: si riparte dai nomi (le correzioni a mano restano)
+        job.log("La rubrica è cambiata: rifaccio nomi e report")
+        reset_from(job, "nomi")
     if book["persone"] or book["sigle"]:
         job.save(RUBRICA, book)
-    elif job.has(RUBRICA):
-        book = rub.pulita(job.load(RUBRICA))
-    job.log(f"Rubrica «{p.stem if p.suffix else name}»: {len(book['persone'])} persone, {len(book['sigle'])} sigle")
+    else:
+        job.path(RUBRICA).unlink(missing_ok=True)
     return book
 
 
@@ -347,7 +405,6 @@ def guarded(job: Job, fn) -> list[Path]:
 def retire_old(job: Job, new: list[Path]) -> None:
     """Documenti di un giro precedente con un altro nome (Claude ha cambiato il titolo):
     spostati in `_lavoro/versioni_precedenti` perché non restino accanto ai nuovi."""
-    from .core.jobs import RECORD
     old = job.load(RECORD).get("file", []) if job.has(RECORD) else []
     keep = {Path(n).resolve() for p in new for n in (p, Path(p).with_suffix(".pdf"))}
     for f in map(Path, old):
@@ -407,7 +464,7 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
     log_audio(job, tr)
     meta["durata"] = tr["duration"]
     if not tr["segments"]:
-        raise RuntimeError("Nella registrazione non è stato riconosciuto parlato.")
+        raise ingresso.RegistrazioneError(ingresso.NO_SPEECH)
 
     # 2. fotogrammi candidati e fogli di anteprima
     fr = job.step("fotogrammi.json", "Fotogrammi candidati",
@@ -426,13 +483,14 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
                     lambda: read_people(job, prof, frame_list) if fr else dict(SENZA_VIDEO))
     meta["piattaforma"] = part["piattaforma"]
     shown = [p["nome"] for p in part["partecipanti"]]
-    recorder = rub.completo(recorder, book, shown)
-    people = list(dict.fromkeys(rub.completo(n, book, shown) for n in shown))
+    labels = shown + [recorder]
+    recorder = rub.completo(recorder, book, labels)
+    people = list(dict.fromkeys(rub.completo(n, book, labels) for n in shown))
     if recorder and recorder.casefold() not in {n.casefold() for n in people}:
         people.append(recorder)
     names = ", ".join(people) or "non rilevati"
     # con ciò che si è visto nei riquadri (logo, sfondo): da lì può venire l'azienda
-    notes = {rub.completo(p["nome"], book, shown): p["note"] for p in part["partecipanti"] if p["note"].strip()}
+    notes = {rub.completo(p["nome"], book, labels): p["note"] for p in part["partecipanti"] if p["note"].strip()}
     names_notes = "; ".join(n + (f" [nel video: {notes[n]}]" if n in notes else "") for n in people) or names
     book_text = rub.testo(book)
     context = (f"registrazione «{video.name}» del {meta['data']} ore {meta['ora']}, durata "
@@ -474,14 +532,21 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
                        "contesto": context, "partecipanti": names_notes, "rubrica": book_text,
                        "video": part["descrizione_video"], "tot": len(blocks),
                        "blocchi": blocchi_json}))
-    for p in rep["partecipanti"]:       # nome, ruolo e azienda della rubrica valgono più di quelli dedotti
-        who = rub.trova(p["nome"], book, [x["nome"] for x in rep["partecipanti"]])
-        if who:
+    # nome, ruolo e azienda della rubrica valgono più di quelli dedotti, ma i nomi corretti a mano no
+    fixed = job.load(CORREZIONI) if job.has(CORREZIONI) else {}
+    manual = {n.strip() for n in [*fixed.get("voci", {}).values(), *fixed.get("persone", {}).values()] if n.strip()}
+    for n in rub.cautela(rep, book, [*labels, *manual, *people], " ".join(s["text"] for s in tr["segments"])):
+        job.log(f"  «{n}» è solo in rubrica: nel report resta la parte del nome vista o detta in call")
+    known = set()
+    for p in rep["partecipanti"]:
+        who = rub.trova(p["nome"], book, [*labels, *(x["nome"] for x in rep["partecipanti"])])
+        if who and (p["nome"] not in manual or who["nome"] == p["nome"]):
             p["nome"], p["ruolo"] = who["nome"], rub.ruolo(who) or p["ruolo"]
+            known.add(p["nome"])
 
     # 6b. ogni affermazione riletta sulla trascrizione
     affid = affidabilita.valuta(entry, tr, copertura)
-    rep = check_report(job, prof, rep, tr, context, names_notes, book, affid)
+    rep = check_report(job, prof, rep, tr, context, names_notes, book, affid, known)
     job.log(f"  affidabilità {affidabilita.testo(affid)}")
     job.record(affidabilita=affid)
 
@@ -511,7 +576,7 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
     retire_old(job, [report, allegato])
     job.log("Composizione dei documenti …")
     meta["affidabilita"] = affidabilita.testo(affid)
-    meta["poco_chiari"] = unclear_ranges(tr["segments"]) if affid["livello"] != affidabilita.ALTA else []
+    meta["poco_chiari"] = unclear_ranges(tr["segments"])
     call_report.build_report(rep, meta, report, allegato.with_suffix(".pdf").name)
     call_report.build_allegato(rep, meta, shots, allegato, tr if with_transcript else None,
                                copertura=copertura)
@@ -539,18 +604,24 @@ def read_people(job: Job, prof: Profile, frame_list: str) -> dict:
 
 
 def check_report(job: Job, prof: Profile, rep: dict, tr: dict, context: str, names: str, book: dict,
-                 affid: dict) -> dict:
+                 affid: dict, known: set) -> dict:
     """Fase `verifica`: Claude rilegge ogni affermazione sulla trascrizione intera. Se la richiesta non
     riesce il report esce lo stesso, ma la riga «Affidabilità» dice che non è stato riletto."""
     text = transcript_text(tr["segments"])
-    known = {p["nome"] for p in book["persone"]}
     items = {k: v for k, v in verifica.elenco(rep).items()
              if not (k[0] == "R" and (rep["partecipanti"][int(k[1:]) - 1]["nome"] in known or "(" not in v))}
+    if not job.has("verifica.json"):        # i titoli degli argomenti possono cambiare: schermate da riscegliere
+        for item in STEPS["schermate"]:
+            _remove(job.path(item))
+
+    def line(k: str, v: str) -> str:
+        odd = verifica.non_dette(v, tr["segments"])
+        return f"- [{k}] {v}" + (f" [non detto vicino a questo minuto: {', '.join(odd)}]" if odd else "")
     try:
         res = job.step("verifica.json", "Verifica del report sulla trascrizione",
                        lambda: ask(job, prof, "verifica", "verifica", {
                            "contesto": context, "partecipanti": names, "rubrica": rub.testo(book),
-                           "affermazioni": "\n".join(f"- [{k}] {v}" for k, v in items.items()),
+                           "affermazioni": "\n".join(line(k, v) for k, v in items.items()),
                            "trascrizione": text}))
     except claude.ClaudeLimitError:
         raise
@@ -559,12 +630,19 @@ def check_report(job: Job, prof: Profile, rep: dict, tr: dict, context: str, nam
         affid["motivi"].append("il report non è stato riletto sulla trascrizione (richiesta non riuscita)")
         if affid["livello"] == affidabilita.ALTA:
             affid["livello"] = affidabilita.MEDIA
+        job.record(verifica_mancante=True)      # la finestra lascia «Riprendi»
         return rep
-    new, done = verifica.applica(rep, res, text)
+    job.record(verifica_mancante=False)
+    new, done = verifica.applica(rep, res, text, tr.get("duration"))
     fixed = sum(d["esito"] == "correggere" for d in done)
-    job.log(f"  {len(items)} affermazioni rilette: {fixed} corrette, {len(done) - fixed} da verificare")
-    for d in done:
-        job.log_detail(f"    [{d['codice']}] {d['esito']}: {d['prima']} → {d['dopo'] or '–'} ({d['motivo']})")
+    count = {k: sum(d["esito"] == k for d in done) for k in ("da_verificare", "tolto", "ignorata")}
+    job.log(f"  {len(items)} affermazioni rilette: {fixed} corrette, {count['da_verificare']} da verificare"
+            + (f", {count['tolto']} interventi tolti" if count["tolto"] else "")
+            + (f", {count['ignorata']} indicazioni non valide ignorate" if count["ignorata"] else ""))
+    # il dettaglio sta solo in report_verificato.json: il log può finire in una segnalazione pubblica
+    marked = verifica.da_verificare(new)
+    if marked:
+        affid["da_verificare"] = marked
     job.save("report_verificato.json", {"report": new, "modifiche": done})
     return new
 

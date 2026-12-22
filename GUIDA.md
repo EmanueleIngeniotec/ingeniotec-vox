@@ -1,13 +1,14 @@
 # Ingeniotec Vox – Guida per chi lo usa
 
-Vox prende una registrazione video o anche solo audio (una call di Teams o Google Meet, o una lezione online) e prepara i documenti in Word e PDF: il **report della call** oppure le **dispense della lezione**. Il video resta sul tuo PC; a Claude va solo il testo trascritto e qualche immagine.
+Vox prende una registrazione video o anche solo audio (una call di Teams o Google Meet, o una lezione online) e prepara i documenti in Word e PDF: il **report della call** oppure le **dispense della lezione**. Il video resta sul tuo PC. A Claude vanno il testo trascritto, alcune immagini prese dal video (schermate, riquadri delle persone), il nome del file, il nome di chi registra e, se la usi, la rubrica.
 
 ## Cosa serve
 | | |
 |---|---|
 | PC | Windows 10 o 11 a 64 bit, con **scheda video NVIDIA** e driver aggiornato |
 | Programmi | **Microsoft Word** (per i PDF) |
-| Account | Un account **Claude** (qualsiasi piano a pagamento) |
+| Account | Il tuo account **Claude aziendale** (se non ce l'hai chiedilo all'IT) |
+| Per registrare le call | **OBS Studio**, gratuito: da obsproject.com, o chiedi all'IT |
 | Spazio | 5 GB per il programma, almeno 10 GB liberi per i lavori |
 | Internet | Per collegare Claude e durante il lavoro (la trascrizione no) |
 
@@ -17,9 +18,9 @@ Vox prende una registrazione video o anche solo audio (una call di Teams o Googl
 3. Cartella proposta: `C:\Program Files\Ingeniotec Software\Vox` (in italiano compare come `C:\Programmi\…`). Va bene così.
 4. L'installazione copia circa 4 GB: qualche minuto.
 5. Alla fine lascia spuntato **«Installa Claude Code e collega l'account»** e premi **Fine**:
-   - si apre una finestra blu che installa Claude Code (serve internet);
-   - poi si apre il browser: accedi con il tuo account Claude e conferma;
-   - quando la finestra blu scrive «Fatto: collegato come …», premi Invio per chiuderla.
+   - si apre una finestra blu dal titolo «Ingeniotec Vox - Claude Code», che installa Claude (serve internet);
+   - poi si apre il browser: accedi con l'account Claude aziendale e conferma;
+   - quando la finestra blu scrive «Fatto: collegato come …» (o «Account già collegato»), premi Invio per chiuderla: poi si apre Vox.
 
 Trovi **Vox** sul desktop e nel menu Start.
 
@@ -34,8 +35,8 @@ Vox controlla il PC (riquadro «Controllo del PC»):
 La prima volta Vox ti propone di leggere come impostare OBS. Questa guida si riapre sempre da **Impostazioni → Guida**.
 
 Poi:
-1. Scegli **Report di call** o **Dispense**.
-2. Trascina la registrazione nella finestra (o premi «Scegli…»).
+1. Scegli **Report di una call** o **Dispense di una lezione**.
+2. Trascina la registrazione nella finestra (o premi «Scegli…»). Per una lezione scegli anche il **Tipo di lezione**: **Corso con esame** se alla fine c'è un esame (servono **Corso** e **Numero della lezione**), **Lezione generica** per webinar e presentazioni (lì sono facoltativi). **Docente** e **Guida all'esame** sono sempre facoltativi: se indichi la guida Word del corso, Vox la aggiorna con la nuova lezione e tiene una copia della versione precedente.
 3. Premi **Avvia**. Puoi usare il PC nel frattempo; il PC non va in sospensione finché il lavoro è in corso.
 4. Alla fine: **Apri il report** / **Apri la dispensa**, oppure **Apri cartella**.
 
@@ -48,13 +49,15 @@ Vox prova a ricavare il massimo da qualsiasi registrazione, anche se non è fatt
 - nella prima tabella del report la riga **«Affidabilità»** è *Alta*, *Media* o *Bassa*, con il motivo. Se è bassa, controlla i punti importanti prima di mandare il report ad altri;
 - **«(da verificare)»** accanto a una frase: Vox ha riletto il report sulla trascrizione e non ha trovato una conferma chiara;
 - **«un partecipante»** al posto di un nome: Vox non sa chi parlava e non tira a indovinare. Se lo sai tu, usa **Correggi nomi…**;
-- all'inizio dell'allegato trovi i minuti che si capiscono male, da riascoltare se servono.
+- all'inizio dell'allegato, se ce ne sono, trovi i minuti che si capiscono male, da riascoltare se servono.
+
+«Alta» riguarda l'audio e i nomi: il report è scritto da un programma, quindi prima di usare un numero o un impegno importante riascolta quel minuto.
 
 Una parola che nella registrazione non si sente non si recupera: per le prossime call conviene impostare OBS come sotto.
 
 ## Rubrica del progetto (facoltativa)
 Serve a scrivere giusti nomi, aziende e sigle. Nella schermata iniziale, riga **Rubrica**, premi **Nuova…**: dai un nome (per esempio quello del progetto), scrivi le persone o incollale da Excel (quattro colonne: *nome in Teams o Meet, nome completo, azienda, ruolo*) e, nella seconda scheda, le sigle con il significato. Compila solo ciò che sai. Poi scegli la rubrica prima di premere **Avvia**.
-- Se in call c'è «Marco» e in rubrica ci sono due Marco, Vox lascia «Marco»: non sceglie a caso.
+- Vox scrive il nome completo solo se in call ha visto nome e cognome. Se c'è solo «Marco» scrive «Marco», anche se in rubrica hai un solo Marco: potrebbe essere un altro. Il cognome lo confermi tu in **Correggi nomi…**, dove la rubrica lo propone.
 - La rubrica resta sul tuo PC. Durante il lavoro il suo contenuto va a Claude insieme alla trascrizione.
 
 ## Registrare una call con OBS (perché la tua voce abbia il tuo nome)
@@ -78,7 +81,7 @@ Conviene registrare **solo la finestra della riunione**, non tutto lo schermo: p
    - **Tipo di ricerca della finestra** (Window Match Priority): la voce che finisce con «**…altrimenti cercare una finestra dello stesso eseguibile**», così OBS ritrova Teams anche nella riunione dopo.
 3. Se nell'anteprima la finestra non riempie l'immagine: tasto destro sulla fonte → **Trasforma → Adatta allo schermo** (Transform → Fit to screen). Un po' di nero intorno non dà problemi.
 4. Se la finestra non si riesce a catturare, usa **Cattura schermo** (Display Capture) del monitor in cui tieni la riunione.
-5. Nel **Mixer audio** devono comparire **Audio del desktop** (Desktop Audio) e **Microfono/disp. ausiliario** (Mic/Aux). Se mancano: **Impostazioni → Audio** e scegli il dispositivo in **Audio del desktop** (le cuffie o le casse da cui senti la call) e in **Microfono/Audio ausiliario** (il microfono che usi in Teams).
+5. Nel **Mixer audio** devono comparire **Audio del desktop** (Desktop Audio) e **Microfono/disp. ausiliario** (Mic/Aux). Se mancano: **Archivio → Impostazioni → Audio**, sezione **Dispositivi audio globali**: in **Audio desktop** scegli le cuffie o le casse da cui senti la call, in **Audio mic/ausiliario** il microfono che usi in Teams.
 
 ### 2. Due tracce nel file
 1. **Archivio → Impostazioni → Uscita** (Settings → Output), **Modalità di uscita: Semplice** (Simple).
@@ -94,8 +97,10 @@ Conviene registrare **solo la finestra della riunione**, non tutto lo schermo: p
 ### 4. In Vox
 1. Nella riga **Chi registra** scrivi il tuo nome come appare in Teams (resta salvato).
 
-### 5. A ogni call: 10 secondi di controllo
-Appena entri nella riunione e avvii la registrazione, guarda l'anteprima di OBS:
+### 5. A ogni call: registrare, con 10 secondi di controllo
+Entra nella riunione e in OBS premi **Avvia la registrazione** (Start Recording); alla fine premi **Termina la registrazione** (Stop Recording). Il file si trova con **Archivio → Mostra le registrazioni** (File → Show Recordings): è quello da trascinare in Vox.
+
+Appena parte la registrazione, guarda l'anteprima di OBS:
 - **si vede la riunione**, con i riquadri delle persone? Se si vedono le chat di Teams, un'altra finestra o tutto nero: doppio clic sulla fonte e in **Finestra** scegli quella della riunione;
 - nel **Mixer audio** le due barre si muovono, una quando parlano gli altri e una quando parli tu?
 
@@ -103,8 +108,8 @@ La finestra della riunione può stare dietro ad altre, ma **non va ridotta a ico
 
 ### 6. Controllo dopo la prima registrazione
 1. Registra un minuto di prova in cui parli tu e parla qualcun altro (anche un video sul PC).
-2. Apri il file con VLC: menu **Audio → Traccia audio** deve mostrare **due tracce**; sulla traccia 2 senti solo la tua voce (gli altri al massimo molto bassi).
-3. Dopo il primo report, nel `vox.log` del lavoro (cartella `_lavoro`) cerca le righe «traccia del microfono: …» e «chi registra (traccia del microfono): …»: confermano che Vox ha usato la traccia 2. Se trovi «una sola traccia audio» o «la traccia 2 non è il solo microfono», ricontrolla i punti 2 e 3.
+2. Apri il file con VLC (un lettore video gratuito, da videolan.org): menu **Audio → Traccia audio** deve mostrare **due tracce**; sulla traccia 2 senti solo la tua voce (gli altri al massimo molto bassi).
+3. Dopo il primo report, premi **Apri cartella**, entra in `_lavoro` e apri `vox.log` con un doppio clic: cerca le righe «traccia del microfono: …» e «chi registra (traccia del microfono): …»: confermano che Vox ha usato la traccia 2. Se trovi «una sola traccia audio» o «la traccia 2 non è il solo microfono», ricontrolla le sezioni **2. Due tracce nel file** e **3. Cosa va su ogni traccia**.
 
 ### 7. Due monitor: se condividi tu lo schermo
 Serve se hai due monitor e durante la call condividi tu un documento o un disegno. Se OBS registra solo la finestra della riunione, quello che condividi non finisce nel video. La soluzione: OBS registra **la finestra della riunione a sinistra e il secondo monitor a destra** in un'unica immagine larga il doppio, e Vox la divide da solo nei due schermi (da Vox 0.1.4).
@@ -132,11 +137,12 @@ Nel `vox.log` del lavoro la riga «registrazione con 2 schermi affiancati» conf
 | «Claude Code non è installato» / «non è collegato» | Premi **Installa e collega Claude**, segui la finestra blu e il browser, poi **Ricontrolla**. |
 | «Claude va aggiornato» | Premi **Aggiorna Claude**. Claude è il programma che scrive i report: con una versione vecchia possono essere meno precisi. Lavori e account restano come sono. Se la finestra blu dice che Claude è in uso, chiudi le altre finestre di Claude e riprova; se non riesce, incolla in una mail all'IT il messaggio che ha già copiato per te. |
 | La finestra blu dice «Download non riuscito» | Manca internet o un firewall blocca `claude.ai`: riprova da un'altra rete o chiedi all'IT. |
-| «In attesa – limite Claude» nei lavori recenti | Hai esaurito l'uso di Claude per qualche ora (il messaggio dice quando si azzera). Più tardi premi **Riprendi**: il lavoro riparte da dove si era fermato. |
+| «In attesa (limite Claude)» nei lavori recenti | Hai esaurito l'uso di Claude per qualche ora (il messaggio dice quando si azzera). Più tardi premi **Riprendi**: il lavoro riparte da dove si era fermato. |
 | Finestra «Limite d'uso di Claude» | L'account ha i crediti a pagamento (uso extra) e Vox si è fermato al 90% del limite per non consumarli. **Aspetta**: riprendi quando il limite si azzera, senza costi. **Continua a pagamento**: il lavoro prosegue subito e la parte oltre il limite viene addebitata sull'account. |
 | «Il file è rovinato» / «non ha audio» / «l'audio è muto» | Vox non può lavorare su questo file. Prova ad aprirlo con VLC: se non si apre o non si sente niente, il problema è nella registrazione (chiedi se qualcun altro l'ha registrata). |
 | Nel report c'è «Affidabilità: Bassa» | La riga dice il motivo. Vedi «Quanto fidarsi del report». |
 | Lavoro interrotto (PC spento, errore) | In **Lavori recenti** premi **Riprendi**. **Rifai da capo** solo se il risultato era sbagliato. |
+| «Completato (non riletto…)» nei lavori recenti | Il report c'è, ma Vox non è riuscito a rileggerlo sulla trascrizione (di solito per la connessione). **Riprendi** ci riprova. |
 | Nomi sbagliati nel report di una call | **Correggi nomi…**: scegli il nome giusto per ogni voce, Vox rifà il report. |
 | Nel report quasi nessuna voce ha un nome; nel `vox.log` c'è «ATTENZIONE: quasi nessun riquadro di chi parla riconosciuto» | Nel video Vox non vede quale riquadro di Teams o Meet è evidenziato: finestra della riunione ridotta a icona, coperta o troppo piccola, oppure una vista senza riquadri. Per questa call usa **Correggi nomi…**; per le prossime vedi «Consigli» in «Registrare una call con OBS». |
 | Quello che hai detto tu è attribuito a un altro | La registrazione ha una sola traccia audio: imposta OBS come in «Registrare una call con OBS». Per le call già registrate usa **Correggi nomi…**. |
@@ -144,8 +150,8 @@ Nel `vox.log` del lavoro la riga «registrazione con 2 schermi affiancati» conf
 | «Spazio libero insufficiente» | Libera spazio o scegli un'altra cartella dei risultati. |
 | Avviso «È disponibile la versione …» | Prendi il nuovo `setup.exe` dalla cartella di rete aziendale dei programmi e installalo sopra: lavori e impostazioni restano. Il link «Novità» spiega cosa cambia. |
 
-Qualcosa non va? **Impostazioni → Segnala un problema…** prepara la segnalazione con i dettagli tecnici (senza i contenuti del video). Serve un account GitHub; in alternativa scrivi a chi ti ha dato il programma e allega `vox.log` dalla cartella `_lavoro` del lavoro.
+Qualcosa non va? **Impostazioni → Segnala un problema…** prepara una segnalazione pubblica con i soli dettagli tecnici dell'errore, senza nomi né contenuti. Serve un account GitHub (il sito dove si raccolgono le segnalazioni). Se non ce l'hai, scrivi a chi ti ha dato il programma e allega `vox.log` dalla cartella `_lavoro` del lavoro: quel file contiene nomi e titoli, quindi mandalo solo a persone dell'azienda.
 
 ## Disinstallare
 **Impostazioni di Windows → App → App installate → Ingeniotec Vox → Disinstalla.**
-Restano, perché sono tuoi: i documenti in `Documenti\Ingeniotec Vox\`, le impostazioni di Vox, le rubriche e il registro errori (`%LOCALAPPDATA%\Ingeniotec Vox\`), e Claude Code (si toglie a parte, se non serve ad altro).
+Restano, perché sono tuoi: i documenti in `Documenti\Ingeniotec Vox\`, le impostazioni di Vox, le rubriche, l'impronta della voce di chi registra e il registro errori (`%LOCALAPPDATA%\Ingeniotec Vox\`), e Claude Code (si toglie a parte, se non serve ad altro).

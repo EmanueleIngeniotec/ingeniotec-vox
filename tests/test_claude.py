@@ -20,8 +20,10 @@ from ingeniotec_vox.core.jobs import Job  # noqa: E402
 
 
 def fake_run(model_usage: dict, seen: dict):
-    def run(args, **kw):
-        seen["args"], seen["env"] = args, kw.get("env")
+    def run(args, prompt, timeout, cwd):
+        seen["args"], seen["env"] = args, claude._env()
+        if "--append-system-prompt-file" in args:
+            seen["rules"] = Path(args[args.index("--append-system-prompt-file") + 1]).read_text("utf-8")
         ev = {"type": "result", "result": "", "structured_output": {"ok": True}, "modelUsage": model_usage}
         return subprocess.CompletedProcess(args, 0, json.dumps(ev), "")
     return run
@@ -29,26 +31,29 @@ def fake_run(model_usage: dict, seen: dict):
 
 def with_fake(model_usage, fn):
     seen: dict = {}
-    old = (claude.subprocess.run, claude.claude_exe, claude.limit_reached, claude.claude_version)
-    claude.subprocess.run = fake_run(model_usage, seen)
+    old = (claude._call, claude.claude_exe, claude.limit_reached, claude.claude_version)
+    claude._call = fake_run(model_usage, seen)
     claude.claude_exe, claude.limit_reached = (lambda: "claude"), (lambda: None)
     claude.claude_version = lambda: "9.9.9"
     try:
         fn(seen)
     finally:
-        claude.subprocess.run, claude.claude_exe, claude.limit_reached, claude.claude_version = old
+        claude._call, claude.claude_exe, claude.limit_reached, claude.claude_version = old
 
 
 def test_modello_ed_effort() -> None:
     os.environ["ANTHROPIC_DEFAULT_OPUS_MODEL"] = "claude-opus-4-1"
     os.environ["CLAUDE_CODE_EFFORT_LEVEL"] = "low"
+    os.environ["ANTHROPIC_API_KEY"] = "sk-finta"
 
     def check(seen):
-        res = claude.run("ciao", schema={"type": "object"})
+        res = claude.run("ciao", schema={"type": "object"}, system_prompt="Regola 1\nRegola 2", tools=["Read", "WebSearch"])
+        assert seen["rules"] == "Regola 1\nRegola 2" and not any("\n" in x for x in seen["args"]), "niente a capo"
         a = seen["args"]
         assert a[a.index("--model") + 1] == "opus" and a[a.index("--effort") + 1] == "high"
         assert a[a.index("--setting-sources") + 1] == "" and "--strict-mcp-config" in a
         assert not set(claude.OVERRIDES) & {k.upper() for k in seen["env"]}, "variabili che prevalgono"
+        assert a[a.index("--allowedTools") + 1] == "Read(./**),WebSearch" and a[a.index("--tools") + 1] == "Read,WebSearch"
         assert "PATH" in {k.upper() for k in seen["env"]}
         assert res.model == "claude-opus-9-1"
     try:
@@ -56,9 +61,36 @@ def test_modello_ed_effort() -> None:
                    "claude-opus-9-1": {"costUSD": 0.4, "outputTokens": 500}}, check)
     finally:
         for k in claude.OVERRIDES:
-            os.environ.pop(k)
+            os.environ.pop(k, None)
     # nel codice nessun numero di versione: resterebbe indietro al prossimo Opus
     assert not any(ch.isdigit() for ch in claude.MODEL)
+
+
+def test_claude_rovinato_o_bloccato() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        bad = Path(d) / "claude.exe"
+        bad.write_bytes(b"non un programma")
+        old = env_check.claude_exe
+        env_check.claude_exe = lambda: str(bad)
+        try:
+            ch = env_check.check_claude()
+            assert ch.name == "Claude Code" and not ch.ok and "Installa e collega" in ch.message
+        finally:
+            env_check.claude_exe = old
+        try:
+            claude._call([str(bad)], "", 5, None)
+            raise AssertionError("nessun errore")
+        except claude.ClaudeError as exc:
+            assert "non si avvia" in str(exc)
+        # tempo scaduto con un processo figlio, come nello shim di npm: si chiude tutto e subito
+        shim = Path(d) / "lento.cmd"
+        shim.write_text(f'@"{sys.executable}" -c "import time; time.sleep(30)"\n')
+        t0 = time.time()
+        try:
+            claude._call([str(shim)], "", 2, None)
+            raise AssertionError("nessun errore")
+        except claude.ClaudeError as exc:
+            assert "entro 2 s" in str(exc) and time.time() - t0 < 12, time.time() - t0
 
 
 def test_modello_nel_log() -> None:

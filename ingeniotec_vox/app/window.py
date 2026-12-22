@@ -8,10 +8,10 @@ from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QActionGroup, QDesktopServices, QIcon, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout,
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QFormLayout,
                                QFrame, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
-                               QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QSpinBox,
+                               QPlainTextEdit, QProgressBar, QPushButton, QRadioButton, QScrollArea,
                                QStackedWidget, QSystemTrayIcon, QToolButton, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
@@ -22,6 +22,7 @@ from . import guida, nomi, runner, supporto
 from .rubrica import RubricaDialog
 from .runner import ERRORS, PHASES, Runner
 from .theme import THEMES, apply_style, col, qcol, saved_theme
+from .widgets import Combo, Spin, fit
 
 VIDEO_FILTER = ("Registrazioni (*.mp4 *.mkv *.mov *.avi *.webm *.m4v *.wmv *.ts *.flv *.m4a *.mp3 *.wav *.ogg "
                 "*.opus *.aac *.flac *.wma);;Tutti i file (*)")
@@ -101,7 +102,12 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         root.addWidget(self.stack, 1)
         self.setCentralWidget(central)
-        self.stack.addWidget(self._home_page())
+        # scorrevole: su un portatile la schermata è più alta dello schermo
+        home = QScrollArea()
+        home.setWidgetResizable(True)
+        home.setFrameShape(QFrame.NoFrame)
+        home.setWidget(self._home_page())
+        self.stack.addWidget(home)
         self.stack.addWidget(self._run_page())
 
         self.checks_ready.connect(self._show_checks)
@@ -111,7 +117,7 @@ class MainWindow(QMainWindow):
         self.claude_proc: subprocess.Popen | None = None    # finestra blu di installazione/aggiornamento
         self.claude_timer = QTimer(self)
         self.claude_timer.timeout.connect(self._claude_script_done)
-        self.resize(980, 860)
+        fit(self, 980, 860)
         self._mode_changed()
         self.refresh_jobs()
         self.run_checks()
@@ -201,16 +207,13 @@ class MainWindow(QMainWindow):
         if d:
             rec = runner.read_record(d) or {}
             context = f"lavoro {rec.get('tipo', '?')}, esito «{rec.get('esito', '?')}»"
-            if rec.get("messaggio"):
-                context += f": {rec['messaggio'][:200]}"
         if QMessageBox.question(
                 self, "Segnala un problema",
                 "Si apre GitHub con la segnalazione già compilata (versione ed errori del log). "
                 "Serve un account GitHub: scrivi cosa stavi facendo, controlla che non ci siano dati "
                 "riservati e premi «Create».\n\nAprire la pagina?") != QMessageBox.Yes:
             return
-        QDesktopServices.openUrl(QUrl(supporto.issue_url(job_log, data_dir() / "vox_gui.log",
-                                                         supporto.anonymize(context))))
+        QDesktopServices.openUrl(QUrl(supporto.issue_url(job_log, data_dir() / "vox_gui.log", context)))
 
     def check_updates(self, quiet: bool) -> None:
         def work():
@@ -334,7 +337,7 @@ class MainWindow(QMainWindow):
         self.book_row = QWidget()
         bl = QHBoxLayout(self.book_row)
         bl.setContentsMargins(0, 0, 0, 0)
-        self.book = QComboBox()
+        self.book = Combo()
         self.book.setToolTip("Facoltativa: nomi completi, aziende e sigle di un progetto, per scriverli giusti "
                              "nel report.")
         self.book_edit = QPushButton()
@@ -357,7 +360,7 @@ class MainWindow(QMainWindow):
         self.lesson_opts = QWidget()
         ll = QFormLayout(self.lesson_opts)
         ll.setContentsMargins(0, 0, 0, 0)
-        self.profile = QComboBox()
+        self.profile = Combo()
         self.profile.addItem("Corso con esame (peso per l'esame, prova pratica, guida)", "esame")
         self.profile.addItem("Lezione generica (corso, webinar, presentazione)", "generico")
         self.profile.setCurrentIndex(int(self.settings.value("profilo_idx", 0)))
@@ -367,7 +370,7 @@ class MainWindow(QMainWindow):
         self.course.setPlaceholderText("es. Certificazione BIM")
         self.course.textChanged.connect(lambda *_: self._validate())
         ll.addRow("Corso:", self.course)
-        self.number = QSpinBox()
+        self.number = Spin()
         self.number.setRange(0, 99)
         self.number.setSpecialValueText("–")
         self.number.valueChanged.connect(lambda *_: self._validate())
@@ -404,6 +407,7 @@ class MainWindow(QMainWindow):
         self.jobs = QTreeWidget()
         self.jobs.setHeaderLabels(["Lavoro", "Tipo", "Ultimo aggiornamento", "Stato"])
         self.jobs.setRootIsDecorated(False)
+        self.jobs.setMinimumHeight(130)
         self.jobs.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.jobs.itemSelectionChanged.connect(self._job_selected)
         self.jobs.itemDoubleClicked.connect(lambda *_: self._open_job_folder())
@@ -507,9 +511,9 @@ class MainWindow(QMainWindow):
     def _claude_login(self) -> None:
         self._claude_script()
         QMessageBox.information(self, "Installa e collega Claude",
-                                "Si è aperta una finestra blu: se serve installa Claude Code, poi "
-                                "apre il browser per accedere con l'account aziendale. Quando ha "
-                                "finito chiudila: Vox ricontrolla da solo.")
+                                "Si è aperta la finestra blu «Ingeniotec Vox - Claude Code»: se serve installa "
+                                "Claude, poi apre il browser per accedere con l'account Claude aziendale. "
+                                "Quando ha finito premi Invio per chiuderla: Vox ricontrolla da solo.")
 
     def _claude_update(self) -> None:
         if self.runner and self.runner.running():
@@ -556,6 +560,8 @@ class MainWindow(QMainWindow):
         for d, rec in runner.recent_jobs(self.out_root()):
             when = rec.get("aggiornato", "").replace("T", " ")[:16]
             stato = STATI.get(rec.get("esito", ""), rec.get("esito", ""))
+            if rec.get("esito") == "completato" and rec.get("verifica_mancante"):
+                stato = "Completato (non riletto: «Riprendi»)"
             it = QTreeWidgetItem([d.name, "Call" if rec["tipo"] == "call" else "Lezione", when, stato])
             it.setData(0, Qt.UserRole, str(d))
             it.setToolTip(0, rec.get("video", ""))
@@ -574,7 +580,9 @@ class MainWindow(QMainWindow):
         d = self._selected_dir()
         rec = runner.read_record(d) if d else None
         self.btn_open.setEnabled(bool(d))
-        self.btn_resume.setEnabled(bool(rec) and rec.get("esito") != "completato")
+        # completato senza la rilettura (richiesta a Claude non riuscita): si può ancora fare
+        self.btn_resume.setEnabled(bool(rec) and (rec.get("esito") != "completato"
+                                                  or bool(rec.get("verifica_mancante"))))
         self.btn_redo.setEnabled(bool(rec))
         self.btn_names.setEnabled(bool(rec) and rec["tipo"] == "call" and nomi.available(d))
 
@@ -685,7 +693,7 @@ class MainWindow(QMainWindow):
         mid = QHBoxLayout()
         self.phase_list = QListWidget()
         self.phase_list.setFixedWidth(330)
-        self.phase_list.setMinimumHeight(410)
+        self.phase_list.setMinimumHeight(140)
         self.phase_list.setObjectName("phases")
         mid.addWidget(self.phase_list)
         right = QVBoxLayout()
@@ -748,6 +756,10 @@ class MainWindow(QMainWindow):
 
     def launch(self, d: Path, rec: dict, args: list[str]) -> None:
         if self.runner and self.runner.running():
+            return
+        if self.claude_proc is not None and self.claude_proc.poll() is None:
+            QMessageBox.information(self, "Claude", "La finestra blu sta installando o aggiornando Claude: "
+                                    "seguila fino alla fine, chiudila e poi riprova.")
             return
         self.job_dir, self.rec = d, rec
         kind = rec["tipo"]
@@ -864,7 +876,11 @@ class MainWindow(QMainWindow):
             self.bar_phase.setValue(100)
             self.bar_total.setValue(100)
             self.status.setText(f"<b style='color:{col('ok')}'>Fatto in {elapsed}.</b><br>"
-                                "I documenti (Word e PDF) sono nella cartella dei risultati.")
+                                "I documenti (Word e PDF) sono nella cartella dei risultati."
+                                + ("<br>Vox non è riuscito a rileggere il report sulla trascrizione: «Riprendi» "
+                                   "ci riprova." if (runner.read_record(self.job_dir) or {}).get("verifica_mancante")
+                                   else ""))
+            self.btn_retry.setVisible(bool((runner.read_record(self.job_dir) or {}).get("verifica_mancante")))
             self.btn_main.setText("Apri il report" if self.rec["tipo"] == "call" else "Apri la dispensa")
             self.btn_main.setVisible(bool(self._main_pdf()))
             self.btn_folder.setVisible(True)

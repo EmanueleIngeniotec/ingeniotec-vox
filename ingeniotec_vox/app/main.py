@@ -14,6 +14,15 @@ def data_dir() -> Path:
     return d
 
 
+def italian(app) -> None:
+    """Pulsanti standard in italiano («Sì» e «No» invece di «Yes» e «No»)."""
+    from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
+
+    tr = QTranslator(app)
+    if tr.load(QLocale(QLocale.Italian), "qtbase", "_", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
+        app.installTranslator(tr)
+
+
 def main() -> int:
     from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -31,6 +40,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("Ingeniotec Vox")
     app.setOrganizationName("Ingeniotec")
+    italian(app)
     apply_style(app)
     try:  # icona propria nella barra delle applicazioni, non quella di Python
         import ctypes

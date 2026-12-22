@@ -1,8 +1,8 @@
 """Rubrica facoltativa di un progetto: nomi completi, aziende, ruoli e sigle.
 
 Un file JSON per progetto in `%LOCALAPPDATA%\\Ingeniotec Vox\\rubriche\\`: contiene nomi veri, quindi
-resta sul PC e non va mai nel repository. Nel lavoro se ne salva una copia (`rubrica.json`), così
-«Rifai» dà lo stesso risultato anche se nel frattempo la rubrica è cambiata.
+resta sul PC e non va mai nel repository. Nel lavoro se ne salva una copia (`rubrica.json`):
+serve se la rubrica non c'è più, e per accorgersi che è cambiata e rifare nomi e report.
 """
 
 import json
@@ -54,8 +54,19 @@ def carica(name: str) -> dict:
     p = cartella() / f"{nome_valido(name)}.json"
     try:
         return leggi(p) if name and p.is_file() else dict(VUOTA)
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, TypeError):
         return dict(VUOTA)
+
+
+def rotta(name: str) -> bool:
+    """Il file della rubrica c'è ma non si legge: aprirla vuota e salvarla la cancellerebbe."""
+    p = cartella() / f"{nome_valido(name)}.json"
+    try:
+        if name and p.is_file():
+            leggi(p)
+        return False
+    except (OSError, ValueError, AttributeError, TypeError):
+        return True
 
 
 def salva(name: str, data: dict) -> Path:
@@ -68,36 +79,121 @@ def salva(name: str, data: dict) -> Path:
 
 
 def _tokens(name: str) -> tuple[str, ...]:
-    t = unicodedata.normalize("NFKD", NOISE.sub(" ", name).casefold())
+    """Parole del nome, senza accenti, segni di Teams («(Guest)», «[EXT]», «(Tu)») né ciò che segue un
+    trattino o una barra («Mario Rossi - ACME»)."""
+    t = NOISE.sub(" ", re.sub(r"\(.*?\)|\[.*?\]", " ", name))
+    t = re.split(r"\s[-–—]\s|[|/@]", t)[0]
+    t = unicodedata.normalize("NFKD", t.casefold())
     return tuple(re.findall(r"[^\W_]+", "".join(c for c in t if not unicodedata.combining(c))))
 
 
-def trova(name: str, rub: dict, altri: list[str] = ()) -> dict | None:
-    """La persona della rubrica che corrisponde a `name`, solo se è una sola.
+def _visti(p: dict) -> list[tuple[str, ...]]:
+    return [tuple(sorted(_tokens(v))) for v in p["visto"].split(";") if _tokens(v)]
 
-    Prima il nome esatto (come appare o completo, in qualsiasi ordine), poi il solo nome o cognome.
-    `altri`: gli altri nomi della call; se un altro ha lo stesso nome di battesimo non si sceglie."""
-    want = _tokens(name)
-    if not want:
+
+def _certi(name: str, rub: dict) -> list[dict]:
+    """Persone con nome **e** cognome tutti e due nell'etichetta, senza parole in più (salvo che
+    l'etichetta sia scritta uguale nella rubrica)."""
+    want = set(_tokens(name))
+    out = []
+    for p in rub["persone"]:
+        full = _tokens(p["nome"])
+        if full and full[0] in want and full[-1] in want and (
+                want <= set(full) or tuple(sorted(_tokens(name))) in _visti(p)):
+            out.append(p)
+    return out
+
+
+def trova(name: str, rub: dict, altri: list[str] = ()) -> dict | None:
+    """La persona della rubrica che corrisponde **con certezza** a un nome letto nella call.
+
+    Nome e cognome devono essersi visti tutti e due: da «Marco» non si ricava mai «Marco Verdi», anche se
+    in rubrica c'è un solo Marco, perché in call può esserci un altro Marco. `altri`: gli altri nomi della
+    call; se due etichette diverse portano alla stessa persona non si sceglie."""
+    found = _certi(name, rub)
+    if len({_tokens(p["nome"]) for p in found}) != 1:
         return None
-    exact = [p for p in rub["persone"]
-             if any(sorted(want) == sorted(_tokens(v)) for v in [p["nome"], *re.split(r"[;,]", p["visto"])])]
-    if exact:
-        return exact[0] if len({_tokens(p["nome"]) for p in exact}) == 1 else None
-    part = [p for p in rub["persone"] if set(want) <= set(_tokens(p["nome"]))]
-    if len({_tokens(p["nome"]) for p in part}) != 1:
-        return None
-    full = set(_tokens(part[0]["nome"]))
-    for o in altri:
-        t = _tokens(o)
-        if t != want and set(want) & set(t) and set(t) != full:
-            return None
-    return part[0]
+    p, want = found[0], _tokens(name)
+    if sorted(want) != sorted(_tokens(p["nome"])):
+        for o in altri:
+            if sorted(_tokens(o)) != sorted(want) and any(q["nome"] == p["nome"] for q in _certi(o, rub)):
+                return None
+    return p
+
+
+def _simile(name: str, p: dict) -> bool:
+    """L'etichetta può essere questa persona: solo il nome, solo il cognome, iniziali puntate."""
+    want, full = _tokens(name), _tokens(p["nome"])
+    if tuple(sorted(want)) in _visti(p):
+        return True
+    if not want or not any(len(w) > 1 for w in want):
+        return False
+    left = list(full)
+    for w in want:
+        hit = next((f for f in left if f == w or (len(w) == 1 and f.startswith(w))), None)
+        if hit is None:
+            return False
+        left.remove(hit)
+    return True
+
+
+def proposta(name: str, rub: dict, altri: list[str] = ()) -> str:
+    """Nome completo **possibile** per un'etichetta incompleta, da confermare a mano in «Correggi nomi»;
+    vuoto se i candidati sono più d'uno o se un altro nella call ha lo stesso nome o cognome."""
+    if not name or trova(name, rub, altri):
+        return ""
+    maybe = {p["nome"] for p in rub["persone"] if _simile(name, p) and _tokens(p["nome"]) != _tokens(name)}
+    want = set(_tokens(name))
+    if len(maybe) != 1 or any(want & set(_tokens(o)) for o in altri if sorted(_tokens(o)) != sorted(want)):
+        return ""
+    return maybe.pop()
 
 
 def completo(name: str, rub: dict, altri: list[str] = ()) -> str:
     p = trova(name, rub, altri) if name else None
     return p["nome"] if p else name
+
+
+def cautela(rep: dict, rub: dict, visti: list[str], trascrizione: str) -> list[str]:
+    """Rete di sicurezza sul report scritto: se di una persona della rubrica si è visto o sentito solo il
+    nome (o solo il cognome), nel testo resta quella parte. Restituisce i nomi accorciati."""
+    from difflib import SequenceMatcher
+
+    shown = {t for v in visti for t in _tokens(v)}
+    said = set(re.findall(r"[^\W\d_]{3,}", " ".join(_tokens(trascrizione.replace("(", " ").replace("[", " ")
+                                                          .replace("/", " ").replace("|", " ").replace("@", " ")
+                                                          .replace("-", " ")))))
+
+    def seen(tok: str) -> bool:
+        return tok in shown or tok in said or any(
+            w[0] == tok[0] and SequenceMatcher(None, w, tok).ratio() >= 0.66 for w in said)
+    short = {}
+    for p in rub["persone"]:
+        full = _tokens(p["nome"])
+        if len(full) < 2 or p["nome"] in visti:
+            continue
+        first, last = seen(full[0]), seen(full[-1])
+        if first != last:
+            parts = p["nome"].split()
+            short[p["nome"]] = (parts[0] if first else parts[-1], ruolo(p))
+
+    def walk(x):
+        if isinstance(x, str):
+            for full, (part, _) in short.items():
+                x = x.replace(full, part)
+            return x
+        if isinstance(x, list):
+            return [walk(v) for v in x]
+        return {k: walk(v) for k, v in x.items()} if isinstance(x, dict) else x
+    hit = [n for n in short if n in json.dumps(rep, ensure_ascii=False)]
+    if hit:
+        for p in rep["partecipanti"]:
+            if p["nome"] in short and p["ruolo"] == short[p["nome"]][1]:
+                p["ruolo"] = ""
+        new = walk(rep)
+        rep.clear()
+        rep.update(new)
+    return hit
 
 
 def ruolo(p: dict) -> str:
@@ -110,8 +206,9 @@ def testo(rub: dict) -> str:
         return ""
     out = ["", "**Rubrica del progetto** (scritta da chi registra: vale più di ciò che capisce la "
            "trascrizione). Usala per scrivere giusti nomi, aziende e sigle, anche di persone solo citate. "
-           "Abbina un nome solo se è uno solo a poter corrispondere: con due persone dallo stesso nome e "
-           "senza altri indizi lascia il nome com'è. Essere in rubrica non vuol dire essere presenti."]
+           "**Non aggiungere mai un cognome che non compare tra i partecipanti e non è stato detto**: se si "
+           "sente solo «Marco» scrivi «Marco», anche se in rubrica c'è un solo Marco. Essere in rubrica non "
+           "vuol dire essere presenti."]
     for p in rub["persone"]:
         seen = f" (nella riunione appare come «{p['visto']}»)" if p["visto"] and p["visto"] != p["nome"] else ""
         extra = ruolo(p)

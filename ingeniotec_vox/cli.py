@@ -6,6 +6,7 @@
 """
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -108,8 +109,9 @@ def main(argv: list[str] | None = None) -> int:
 
 def _fail(code: int, kind: str, msg: str, **extra) -> int:
     print(f"Interrotto: {msg}")
-    print("Rilanciando lo stesso comando il lavoro riprende dalla fase interrotta.")
-    if extra.get("crediti"):
+    if os.environ.get("VOX_EVENTI") != "1":      # nella finestra lo dicono i pulsanti
+        print("Rilanciando lo stesso comando il lavoro riprende dalla fase interrotta.")
+    if extra.get("crediti") and os.environ.get("VOX_EVENTI") != "1":
         print("Con --crediti continua subito, consumando i crediti a pagamento dell'account.")
     emit(errore=kind, messaggio=msg, **extra)
     return code

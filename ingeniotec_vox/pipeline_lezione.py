@@ -16,11 +16,11 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .core import claude, frames, transcribe
-from .core.jobs import Job
+from .core import claude, frames, ingresso, transcribe
+from .core.jobs import RECORD, Job
 from .docs import call_report, guida as guide_doc, lezione, pdf
 from .docs.lezione import hm, to_secs
-from .pipeline_call import (ask, call_meta, check_input, log_audio, guarded, log_setup, now, reset_from as _reset,
+from .pipeline_call import (ask, call_meta, check_input, log_audio, guarded, log_setup, now, prepare, reset_from as _reset,
                             retire_old, transcript_text)
 from .profiles import Profile
 
@@ -94,7 +94,8 @@ def compact_transcript(segments: list[dict], seconds: float = 30) -> str:
         cur.append(s)
     if cur:
         lines.append(cur)
-    return "\n".join(f"[{frames.hms(g[0]['start'])}] " + " ".join(s["text"] for s in g) for g in lines)
+    return "\n".join(f"[{frames.hms(g[0]['start'])}] " + " ".join(("[incerto] " if s.get("incerto") else "") + s["text"]
+                                                                 for s in g) for g in lines)
 
 
 def check_link(url: str, timeout: int = 20) -> bool:
@@ -128,14 +129,16 @@ def run(video: Path, out_root: Path, *, corso: str = "", numero: int | None = No
     meta = {**call_meta(video), "corso": corso, "numero": numero}
     job = Job(Path(out_root) / (nome or (f"L{numero}_{meta['iso']}" if numero else f"Lezione_{meta['iso']}")),
               echo=echo, steps=STEPS)
-    if redo:
-        reset_from(job, redo)
+    before = job.load(RECORD) if job.has(RECORD) else {}
     job.record(tipo="lezione", video=str(video), esito="in corso", aggiornato=now(),
                opzioni={"profilo": profilo, "corso": corso, "numero": numero, "docente": docente,
                         "guida": str(Path(guida).resolve()) if guida else None,
                         "max_schermate": max_shots})
-    return guarded(job, lambda: _run(job, video, prof, exam, meta, corso, numero, guida, docente,
-                                     max_shots, workers, model))
+
+    def go():
+        prepare(job, video, redo or before.get("rifai"), before, STEPS)
+        return _run(job, video, prof, exam, meta, corso, numero, guida, docente, max_shots, workers, model)
+    return guarded(job, go)
 
 
 def _run(job, video, prof, exam, meta, corso, numero, guida, docente, max_shots, workers, model):
@@ -160,7 +163,7 @@ def _run(job, video, prof, exam, meta, corso, numero, guida, docente, max_shots,
     meta["durata"] = tr["duration"]
     meta["durata_testo"] = call_report.duration_text(tr["duration"])
     if not tr["segments"]:
-        raise RuntimeError("Nella registrazione non è stato riconosciuto parlato.")
+        raise ingresso.RegistrazioneError(ingresso.NO_SPEECH)
 
     # 2. fotogrammi candidati (i fogli servono solo per il controllo a occhio)
     fr = job.step("fotogrammi.json", "Fotogrammi candidati",

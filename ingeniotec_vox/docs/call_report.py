@@ -84,7 +84,7 @@ def build_report(r: dict, meta: dict, dst: Path, allegato_name: str) -> Path:
         d.table(['#', 'Chi', 'Cosa', 'Entro', 'Min.'],
                 [[str(n), x['chi'], x['cosa'], x['quando'] or '—', x['min']]
                  for n, x in enumerate(r['azioni'], 1)],
-                _w(5, 20, 51, 12, 12))
+                _w(5, 19, 47, 17, 12))
     else:
         d.para('Nessuna azione assegnata durante la riunione.')
 

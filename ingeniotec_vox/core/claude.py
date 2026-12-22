@@ -13,13 +13,15 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .env_check import CREATE_NO_WINDOW, claude_exe, claude_version
+from .env_check import CREATE_NO_WINDOW, claude_exe, claude_version, clean_env
 
 
 class ClaudeError(RuntimeError):
@@ -51,15 +53,40 @@ class ClaudeResult:
 # modello che risponde finisce nel log (`log_model`) e `env_check` propone di aggiornare.
 MODEL = "opus"
 EFFORT = "high"
-# variabili che prevalgono su --model e --effort: tolte dall'ambiente di Claude Code
-OVERRIDES = ("ANTHROPIC_DEFAULT_OPUS_MODEL", "CLAUDE_CODE_EFFORT_LEVEL")
+# variabili tolte dall'ambiente di Claude Code: prevalgono su --model e --effort, oppure fanno pagare a
+# consumo (chiave API, altri fornitori) invece di usare l'abbonamento
+OVERRIDES = ("ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_MODEL", "CLAUDE_CODE_EFFORT_LEVEL", "MAX_THINKING_TOKENS",
+             "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+             "CLAUDE_CODE_USE_FOUNDRY")
 # niente impostazioni, CLAUDE.md, skill e server MCP dell'utente: con il report non c'entrano, ne
 # cambierebbero lo stile da un PC all'altro e pesano (78.000 token a richiesta invece di 3.400)
 ISOLATED = ["--setting-sources", "", "--strict-mcp-config"]
 
 
 def _env() -> dict:
-    return {k: v for k, v in os.environ.items() if k.upper() not in OVERRIDES}
+    return clean_env(OVERRIDES)
+
+
+def _call(args: list[str], prompt: str, timeout: int, cwd: Path | None) -> subprocess.CompletedProcess:
+    """Come `subprocess.run`, ma allo scadere del tempo chiude tutto l'albero dei processi: con Claude
+    installato da npm il primo è solo `cmd.exe`, e quello vero resterebbe appeso."""
+    try:
+        proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, encoding="utf-8", errors="replace", cwd=cwd, env=_env(),
+                                creationflags=CREATE_NO_WINDOW)
+    except OSError as exc:
+        raise ClaudeError(f"Claude Code non si avvia ({exc.strerror or exc}).") from exc
+    try:
+        out, err = proc.communicate(prompt, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True,
+                       creationflags=CREATE_NO_WINDOW)
+        try:
+            proc.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        raise ClaudeError(f"Claude non ha risposto entro {timeout} s.") from exc
+    return subprocess.CompletedProcess(args, proc.returncode, out, err)
 
 
 def answering_model(raw: dict) -> str:
@@ -140,6 +167,17 @@ def _note_limits(info: dict) -> None:
             pass
 
 
+_one_at_a_time = threading.Lock()
+NEAR = 0.75
+
+
+def near_limit() -> bool:
+    now = time.time()
+    with _lock:
+        state = _load_state()
+    return any(w["uso"] >= NEAR and w["azzera"] > now for w in state.get("finestre", {}).values())
+
+
 def limit_reached() -> ClaudeLimitError | None:
     """L'errore da sollevare se un limite è a `THRESHOLD` o oltre e non è ancora azzerato."""
     with _lock:
@@ -177,29 +215,29 @@ def run(prompt: str, *, schema: dict | None = None, system_prompt: str | None = 
         exc = limit_reached()
         if exc:
             raise exc
+    # vicino al limite una richiesta alla volta: tre insieme lo supererebbero prima di accorgersene
+    with (_one_at_a_time if not allow_credits and near_limit() else nullcontext()):
+        return _run(exe, prompt, schema, system_prompt, tools, add_dirs, cwd, model, effort, timeout)
+
+
+def _run(exe, prompt, schema, system_prompt, tools, add_dirs, cwd, model, effort, timeout) -> ClaudeResult:
     # stream-json: oltre al risultato arrivano gli eventi sui limiti del piano
     args = [exe, "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
             *ISOLATED,
+            "--model", model, "--effort", effort,
             "--tools", ",".join(tools or [])]
-    if tools:
-        args += ["--allowedTools", ",".join(tools)]
+    if tools:       # Read solo dentro la cartella del lavoro: il testo di una call non deve far aprire altro
+        args += ["--allowedTools", ",".join("Read(./**)" if t == "Read" else t for t in tools)]
     if schema:
         args += ["--json-schema", json.dumps(schema)]
-    if system_prompt:
-        args += ["--append-system-prompt", system_prompt]
     for d in add_dirs or []:
         args += ["--add-dir", str(d)]
-    if model:
-        args += ["--model", model]
-    if effort:
-        args += ["--effort", effort]
-
-    try:
-        proc = subprocess.run(args, input=prompt, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=timeout,
-                              cwd=cwd, env=_env(), creationflags=CREATE_NO_WINDOW)
-    except subprocess.TimeoutExpired as exc:
-        raise ClaudeError(f"Claude non ha risposto entro {timeout} s.") from exc
+    with tempfile.TemporaryDirectory(prefix="vox_") as tmp:
+        if system_prompt:       # da file: sulla riga di comando un testo di più righe può essere troncato
+            rules = Path(tmp) / "istruzioni.md"
+            rules.write_text(system_prompt, "utf-8")
+            args += ["--append-system-prompt-file", str(rules)]
+        proc = _call(args, prompt, timeout, cwd)
 
     raw = None
     for line in proc.stdout.splitlines():

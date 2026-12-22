@@ -67,7 +67,7 @@ def apri(parent, obs: bool = False) -> bool:
 
 
 def avviso_primo_avvio(parent, settings) -> None:
-    """Una volta sola, finché non si apre la guida; compare anche a chi aggiorna da una versione vecchia."""
+    """Finché non si apre la guida (o si dice di aver già impostato OBS); compare anche a chi aggiorna da una versione vecchia."""
     if settings.value(VISTA, False, type=bool):
         return
     box = QMessageBox(parent)
@@ -81,8 +81,9 @@ def avviso_primo_avvio(parent, settings) -> None:
         "3. il tuo nome nella casella <b>Chi registra</b> di Vox.<br><br>"
         "La guida spiega tutto passo per passo. La ritrovi in <b>Impostazioni → Guida</b>.")
     read = box.addButton("Apri la guida", QMessageBox.AcceptRole)
+    done = box.addButton("Ho già impostato OBS", QMessageBox.ActionRole)
     box.addButton("Più tardi", QMessageBox.RejectRole)
     box.setDefaultButton(read)
     box.exec()
-    if box.clickedButton() is read and apri(parent, obs=True):
+    if box.clickedButton() is done or (box.clickedButton() is read and apri(parent, obs=True)):
         settings.setValue(VISTA, True)

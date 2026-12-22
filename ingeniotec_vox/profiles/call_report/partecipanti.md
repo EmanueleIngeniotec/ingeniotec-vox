@@ -10,4 +10,6 @@ Compito:
 3. Restituisci i partecipanti con il nome esattamente come compare (togli prefissi tecnici come "EXT" solo nel campo `nome`, segnalali in `note`), la piattaforma usata e il titolo della riunione se è visibile nella barra della finestra.
 4. In `descrizione_video` descrivi in 2–3 frasi cosa si vede nel video (es. "disegni CAD condivisi su AutoCAD, poi un documento Word, alla fine la griglia dei partecipanti").
 
+Da posta e calendario visibili sullo schermo non ricavare ruoli: un messaggio con l'oggetto della riunione può essere una risposta all'invito.
+
 Non inventare nomi: se un riquadro non è leggibile, non includerlo.

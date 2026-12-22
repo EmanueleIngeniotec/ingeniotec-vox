@@ -13,8 +13,10 @@ La trascrizione è stata analizzata in {tot} parti; qui sotto trovi l'estratto d
 - `decisioni`: al massimo 8, ciascuna di al massimo 30 parole; unisci quelle sullo stesso tema.
 - `azioni`: al massimo 10; `cosa` di al massimo 20 parole.
 - `punti_aperti`: al massimo 6, ciascuno di al massimo 30 parole.
+- Una proposta che nessuno ha accettato non è una decisione: va nei punti aperti. Un'azione che nessuno si è preso non va tra le azioni.
+- Decisioni, azioni e punti aperti non si contraddicono tra loro.
 - Unisci i duplicati tra le parti e ordina per minuto. Se devi scegliere, tieni ciò che ha conseguenze su scopo, costi o tempi.
-- `partecipanti`: nome e, se emergono dalla conversazione, dalla rubrica o da ciò che si vede nel video, ruolo e azienda (altrimenti stringa vuota). Includi chi interviene nella conversazione anche se non visibile nella griglia.
+- `partecipanti`: nome e, se emergono dalla conversazione, dalla rubrica o da ciò che si vede nel video, ruolo e azienda (altrimenti stringa vuota): solo quelli, al massimo 12 parole, senza spiegare da dove si ricavano e senza dire chi ha invitato, registrato o come compare nella finestra. Includi chi interviene nella conversazione anche se non visibile nella griglia.
 
 **Allegato (dettaglio):**
 - `argomenti`: gli argomenti della riunione in ordine di tempo (unisci quelli spezzati tra due parti), ognuno con minuto di inizio e fine, una sintesi di 2–4 frasi e i punti salienti con i dettagli tecnici. Indicativamente 6–15 argomenti.

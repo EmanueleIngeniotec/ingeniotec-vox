@@ -153,6 +153,135 @@ def test_pacchetti_audio_rovinati() -> None:
         assert SECS * 0.7 < len(s) / SR < SECS * 1.2, len(s) / SR
 
 
+def flat(name: str, codec: str, n: int = 60, fps: int = 30, gop: int = 600, rotation: int = 0) -> Path:
+    """Video senza audio con il codec indicato."""
+    import av
+    p = TMP / name
+    with av.open(str(p), "w") as c:
+        s = c.add_stream(codec, rate=fps)
+        s.width, s.height, s.pix_fmt = 320, 180, "yuvj420p" if codec == "mjpeg" else "yuv420p"
+        s.gop_size = gop
+        for i in range(n):
+            fr = av.VideoFrame.from_image(Image.new("RGB", (320, 180), "navy" if i < n / 2 else "white"))
+            fr.pts, fr.time_base = i, Fraction(1, fps)
+            c.mux(s.encode(fr))
+        c.mux(s.encode())
+    return p
+
+
+def test_solo_fotogrammi_chiave_con_ogni_codec() -> None:
+    """VP9 ignora «solo chiave» del decodificatore: un'ora di WebM ne richiedeva otto."""
+    assert len(list(ingresso.key_frames(flat("vp9.webm", "libvpx-vp9")))) <= 2
+    assert len(list(ingresso.key_frames(flat("mjpeg.avi", "mjpeg", n=120)))) <= 5, "tutti chiave: uno al secondo"
+
+
+def test_copertina_di_un_file_audio() -> None:
+    import av
+    from io import BytesIO
+    src = media("canzone.mkv", [REMOTE + LOCAL])
+    p = TMP / "copertina.mp3"
+    jpg = BytesIO()
+    Image.new("RGB", (300, 300), "red").save(jpg, "JPEG")
+    with av.open(str(src)) as i, av.open(str(p), "w") as o:
+        a = o.add_stream("libmp3lame", rate=SR)
+        v = o.add_stream("mjpeg", rate=1)
+        v.width, v.height, v.pix_fmt = 300, 300, "yuvj420p"
+        v.disposition = av.stream.Disposition.attached_pic
+        pk = av.Packet(jpg.getvalue())
+        pk.stream, pk.pts, pk.dts, pk.time_base = v, 0, 0, Fraction(1, 1)
+        o.mux(pk)
+        for fr in i.decode(audio=0):
+            fr.pts = None
+            o.mux(a.encode(fr))
+        o.mux(a.encode())
+    with av.open(str(p)) as c:
+        assert c.streams.video, "il file di prova deve avere la copertina"
+    r = ingresso.probe(p)
+    assert r["video"] is None and r["avvisi"] == [ingresso.NO_VIDEO], r
+
+
+class Turned:
+    """Fotogramma che si dichiara ruotato, come da un telefono tenuto in verticale."""
+
+    def __init__(self, rotation):
+        self.rotation = rotation
+
+    def to_image(self):
+        return Image.new("RGB", (320, 180))
+
+
+def test_video_ruotato() -> None:
+    assert ingresso.picture(Turned(-90)).size == (180, 320) and ingresso.picture(Turned(0)).size == (320, 180)
+
+
+def test_un_blocco_con_il_tempo_rovinato() -> None:
+    """Un bit sbagliato nel tempo di un blocco mkv: niente minuti di silenzio, il resto non si sposta."""
+    raw = bytearray(media("tempi.mkv", [REMOTE + LOCAL]).read_bytes())
+    clusters = [k for k in range(len(raw) - 16) if raw[k:k + 4] == b"\x1f\x43\xb6\x75"]
+    at = raw.index(b"\xe7", clusters[len(clusters) // 2] + 4)      # Timecode: E7, lunghezza (vint), valore
+    size = raw[at + 1] & 0x7f
+    value = int.from_bytes(raw[at + 2:at + 2 + size], "big")
+    if size < 3:                                                # 2 byte: al massimo 65 s
+        raw[at + 2:at + 2 + size] = (value | 0xF000).to_bytes(size, "big")
+    else:
+        raw[at + 2:at + 2 + size] = (value + 1_200_000).to_bytes(size, "big")
+    p = TMP / "salto.mkv"
+    p.write_bytes(raw)
+    s, _, _ = ingresso.speech_audio(p)
+    assert abs(len(s) / SR - SECS) < 1, len(s) / SR
+    assert active(s, 21, 29) > 0.05 and active(s, 33, 37) > 0.03
+
+
+def test_pausa_vera_di_un_minuto() -> None:
+    import av
+    src = media("pausa0.mkv", [REMOTE + LOCAL])
+    p = TMP / "pausa.mkv"
+    with av.open(str(src)) as i, av.open(str(p), "w") as o:
+        s = o.add_stream_from_template(i.streams.audio[0])
+        for pk in i.demux(i.streams.audio[0]):
+            if pk.dts is None:
+                continue
+            if float(pk.pts * pk.time_base) >= 20:
+                pk.pts = pk.dts = pk.pts + int(60 / pk.time_base)
+            pk.stream = s
+            o.mux(pk)
+    s, _, _ = ingresso.speech_audio(p)
+    assert abs(len(s) / SR - SECS - 60) < 1 and active(s, 25, 75) < 1e-3 < active(s, 81, 89), len(s) / SR
+
+
+def test_registrazione_ancora_in_corso() -> None:
+    import threading
+    p = TMP / "in_corso.mkv"
+    whole = media("tutta.mkv", [REMOTE + LOCAL]).read_bytes()
+    p.write_bytes(whole[:len(whole) // 2])
+    grow = threading.Timer(0.5, lambda: p.open("ab").write(whole[len(whole) // 2:]))
+    grow.start()
+    try:
+        ingresso.probe(p)
+        raise AssertionError("nessun errore")
+    except ingresso.RegistrazioneError as exc:
+        assert "ancora in corso" in str(exc)
+    grow.join()
+    assert ingresso.probe(p)["dimensione"] == p.stat().st_size
+
+
+def test_stereo_in_controfase() -> None:
+    import av
+    p = TMP / "controfase.wav"
+    x = (np.clip(REMOTE + LOCAL, -1, 1) * 32767).astype(np.int16)
+    with av.open(str(p), "w") as c:
+        s = c.add_stream("pcm_s16le", rate=SR)
+        s.layout = "stereo"
+        for i in range(0, len(x) - 1023, 1024):
+            part = x[i:i + 1024]
+            fr = av.AudioFrame.from_ndarray(np.stack([part, -part], 1).reshape(1, -1), format="s16", layout="stereo")
+            fr.sample_rate, fr.pts, fr.time_base = SR, i, Fraction(1, SR)
+            c.mux(s.encode(fr))
+        c.mux(s.encode())
+    s, _, _ = ingresso.speech_audio(p)
+    assert active(s, 1, 9) > 0.05
+
+
 def test_solo_audio() -> None:
     p = media("solo.m4a", [REMOTE + LOCAL])
     r = ingresso.probe(p)

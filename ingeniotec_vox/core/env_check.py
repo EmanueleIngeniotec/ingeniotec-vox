@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import time
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from . import cuda_dll
@@ -28,11 +29,16 @@ class Check:
     blocking: bool = True
 
 
-def _run(args: list[str], timeout: int = 30) -> subprocess.CompletedProcess:
+def _run(args: list[str], timeout: int = 30, env: dict | None = None) -> subprocess.CompletedProcess:
     return subprocess.run(
         args, capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=timeout, creationflags=CREATE_NO_WINDOW,
+        timeout=timeout, creationflags=CREATE_NO_WINDOW, env=env,
     )
+
+
+def clean_env(names) -> dict:
+    """Ambiente del processo senza le variabili indicate."""
+    return {k: v for k, v in os.environ.items() if k.upper() not in names}
 
 
 def check_gpu() -> Check:
@@ -68,10 +74,18 @@ def claude_exe() -> str | None:
     """`claude` dal PATH; altrimenti dove lo mette l'installer ufficiale (il PATH
     aggiornato dall'installer non arriva ai processi già aperti)."""
     exe = shutil.which("claude")
-    if exe:
-        return exe
     p = Path(os.environ.get("USERPROFILE", Path.home())) / ".local" / "bin" / "claude.exe"
-    return str(p) if p.exists() else None
+    if exe and p.exists() and Path(exe) != p and not _answers(exe):
+        return str(p)       # copia rovinata nel PATH, reinstallata da «Installa e collega Claude»
+    return exe or (str(p) if p.exists() else None)
+
+
+@lru_cache(maxsize=4)
+def _answers(exe: str) -> bool:
+    try:
+        return _run([exe, "--version"]).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def claude_version() -> str:
@@ -125,17 +139,17 @@ def check_claude() -> Check:
                      "Claude Code non è installato. Premere «Installa e collega Claude» "
                      "(serve internet).")
     version = claude_version() or "?"
-    r = _run([exe, "auth", "status"])
+    from .claude import OVERRIDES
     try:
-        status = json.loads(r.stdout)
-    except json.JSONDecodeError:
+        status = json.loads(_run([exe, "auth", "status"], env=clean_env(OVERRIDES)).stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
         return Check("Claude Code", False,
-                     f"Claude Code {version} installato ma non risponde correttamente. "
-                     "Aprire un terminale ed eseguire 'claude' per verificarlo.")
+                     "Claude Code è installato ma non risponde. Riavvia il PC e premi «Ricontrolla»; se non "
+                     "cambia premi «Installa e collega Claude», oppure chiedi all'IT.")
     if not status.get("loggedIn"):
         return Check("Claude Code", False,
                      f"Claude Code {version} non è collegato a un account. Premere «Installa e collega Claude» "
-                     "e accedere con l'account aziendale.")
+                     "e accedere con l'account Claude aziendale.")
     who = status.get("email", "?")
     org = status.get("orgName") or "nessuna organizzazione"
     plan = status.get("subscriptionType", "?")

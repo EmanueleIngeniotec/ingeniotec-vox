@@ -18,6 +18,7 @@ OUT = ROOT / "dist" / "installer" / "Guida Ingeniotec Vox.pdf"
 def inline(s: str) -> str:
     s = html.escape(s, quote=False)
     s = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", s)
+    s = re.sub(r"(?<!\*)\*([^*\s][^*]*)\*(?!\*)", r"<i>\1</i>", s)
     return re.sub(r"`(.+?)`", r"<code>\1</code>", s)
 
 
@@ -57,13 +58,19 @@ def to_html(md: str) -> str:
         if m:
             flush()
             n = len(m.group(1))
-            out.append(f"<h{n}>{inline(m.group(2))}</h{n}>")
+            # la parte su OBS comincia in cima a una pagina: è quella che apre l'avviso del primo avvio
+            top = " style='page-break-before:always'" if m.group(2).startswith("Registrare una call con OBS") else ""
+            out.append(f"<h{n}{top}>{inline(m.group(2))}</h{n}>")
             continue
         m = re.match(r"(\s*)(\d+\.|-) (.*)", s)
         if m:
             kind = "ol" if m.group(2)[0].isdigit() else "ul"
-            if m.group(1) and lst:          # voce annidata: resa come riga rientrata
-                out.append(f"<li style='margin-left:18pt;list-style:circle'>{inline(m.group(3))}</li>")
+            if m.group(1) and lst:          # sottovoce: elenco dentro la voce, che non sposta i numeri
+                item = f"<li>{inline(m.group(3))}</li>"
+                if out[-1].endswith("</ul></li>"):
+                    out[-1] = out[-1].removesuffix("</ul></li>") + item + "</ul></li>"
+                else:
+                    out[-1] = out[-1].removesuffix("</li>") + f"<ul>{item}</ul></li>"
                 continue
             if lst != kind:
                 flush()
@@ -75,10 +82,12 @@ def to_html(md: str) -> str:
         if s.startswith("> "):
             out.append(f"<p class='nota'>{inline(s[2:])}</p>")
         elif s:
-            out.append(f"<p>{inline(s)}</p>")
+            keep = " style='page-break-after:avoid'" if s.endswith(":") else ""
+            out.append(f"<p{keep}>{inline(s)}</p>")
     flush()
     css = ("body{font-family:Calibri;font-size:11pt} h1{color:#43818D;font-size:18pt} "
-           "h2{color:#43818D;font-size:14pt;margin-top:14pt} table{border-collapse:collapse;width:100%} "
+           "h2{color:#43818D;font-size:14pt;margin-top:14pt} h1,h2,h3{page-break-after:avoid} "
+           "tr{page-break-inside:avoid} table{border-collapse:collapse;width:100%} "
            "td,th{border:1px solid #999;padding:3pt;vertical-align:top;font-size:10pt} "
            "th{background:#E6F0F2} code{font-family:Consolas;font-size:9.5pt} "
            ".nota{border-left:3pt solid #43818D;padding-left:6pt;color:#333}")

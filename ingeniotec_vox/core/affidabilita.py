@@ -54,6 +54,11 @@ def valuta(entry: dict, tr: dict, copertura: float | None) -> dict:
 
 
 def testo(a: dict) -> str:
-    if not a["motivi"]:
-        return "Alta: audio chiaro e persone riconosciute"
-    return f"{a['livello']}: " + "; ".join(a["motivi"])
+    """«Alta» riguarda l'audio e i nomi: che cosa del contenuto resta incerto lo dicono i segni «(da
+    verificare)», contati qui dopo la rilettura."""
+    out = f"{a['livello']}: " + ("; ".join(a["motivi"]) if a["motivi"] else "audio chiaro e persone riconosciute")
+    n = a.get("da_verificare", 0)
+    if n:
+        out += (". Nel testo c'è un punto" if n == 1 else f". Nel testo ci sono {n} punti") + \
+            " con «(da verificare)»"
+    return out

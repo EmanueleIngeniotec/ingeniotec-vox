@@ -29,7 +29,8 @@ import os
 import sys
 from pathlib import Path
 
-from .ingresso import SAMPLE_RATE, key_frames, open_media, speech_audio, time_origin, video_stream
+from .ingresso import (SAMPLE_RATE, SPARSE_KEYS, key_frames, key_interval, open_media, picture, speech_audio,
+                       time_origin, video_stream)
 
 MODEL_DIRNAME = "diarizzazione"
 EMBEDDING_MODEL = "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
@@ -269,10 +270,11 @@ def load_print(name: str):
     return None
 
 
-def save_print(name: str, vec, seconds: float = 0.0) -> int:
+def save_print(name: str, vec, seconds: float = 0.0, call: str = "") -> int:
     """Aggiorna l'impronta di `name` con quella di questa call (media mobile).
     Restituisce il numero di call su cui è calcolata. Un'impronta di una sola call salvata prima
-    della 0.1.3 (senza «secondi») può venire da pochi secondi di voce: si riparte da questa."""
+    della 0.1.3 (senza «secondi») può venire da pochi secondi di voce: si riparte da questa.
+    `call`: la registrazione da cui viene; rifare lo stesso lavoro non la conta due volte."""
     import json
 
     import numpy as np
@@ -287,6 +289,9 @@ def save_print(name: str, vec, seconds: float = 0.0) -> int:
     n = old.get("chiamate", 0) if old.get("modello") == EMBEDDING_MODEL else 0
     if n == 1 and "secondi" not in old:
         n = 0
+    used = old.get("registrazioni", []) if n else []
+    if call and call in used:
+        return n
     vec = np.asarray(vec, np.float64)
     if n:
         k = min(n, PRINT_KEEP - 1)
@@ -294,7 +299,7 @@ def save_print(name: str, vec, seconds: float = 0.0) -> int:
         vec /= max(float(np.linalg.norm(vec)), 1e-9)
     secs = (old.get("secondi", 0.0) if n else 0.0) + float(seconds)
     data[key] = {"nome": name.strip(), "modello": EMBEDDING_MODEL, "chiamate": n + 1,
-                 "secondi": round(secs, 1), "impronta": [round(float(x), 6) for x in vec]}
+                 "secondi": round(secs, 1), "registrazioni": [*used, *([call] if call else [])][-50:], "impronta": [round(float(x), 6) for x in vec]}
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
     return n + 1
@@ -729,7 +734,7 @@ def scan_highlights(video: Path, progress=None) -> list[dict]:
     def scan(zoom: float) -> list[dict]:
         out = []
         for t, fr in key_frames(video):
-            out.append({"t": round(t, 2), "riquadri": find_boxes(fr.to_image(), zoom),
+            out.append({"t": round(t, 2), "riquadri": find_boxes(picture(fr), zoom),
                         **({"zoom": zoom} if zoom != 1 else {})})
             if progress and duration:
                 progress(min(t / duration, 1.0))
@@ -770,6 +775,10 @@ def _grab(video: Path, times: list[float]) -> dict:
     import av
 
     res = {}
+    if not times:
+        return res
+    if key_interval(str(video)) > SPARSE_KEYS:      # cercare ripartirebbe ogni volta da lontano: un solo giro
+        return _grab_in_order(video, sorted(times))
     with open_media(video) as c:
         st = video_stream(c)
         origin = time_origin(c)
@@ -778,10 +787,32 @@ def _grab(video: Path, times: list[float]) -> dict:
                 c.seek(int((t + origin) / st.time_base), stream=st, backward=True)
                 for fr in c.decode(st):
                     if fr.time is not None and fr.time - origin >= t:
-                        res[t] = fr.to_image()
+                        res[t] = picture(fr)
                         break
             except av.error.FFmpegError:    # tratto rovinato: quel campione manca
                 continue
+    return res
+
+
+def _grab_in_order(video: Path, times: list[float]) -> dict:
+    import av
+
+    res, todo = {}, list(times)
+    with open_media(video) as c:
+        st = video_stream(c)
+        st.thread_type = "AUTO"
+        origin = time_origin(c)
+        packets = c.demux(st)
+        while todo:
+            try:
+                decoded = next(packets).decode()
+            except StopIteration:
+                break
+            except av.error.FFmpegError:
+                continue
+            for fr in decoded:
+                while todo and fr.time is not None and fr.time - origin >= todo[0]:
+                    res[todo.pop(0)] = picture(fr)
     return res
 
 
@@ -884,7 +915,7 @@ def _keyframes(video: Path, times: list[float]) -> dict:
         return res
     for t, fr in key_frames(video):
         if round(t, 2) in want:
-            res[round(t, 2)] = fr.to_image()
+            res[round(t, 2)] = picture(fr)
             if len(res) == len(want):
                 break
     return res

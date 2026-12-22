@@ -5,7 +5,13 @@
 # Con -Aggiorna porta Claude Code all'ultima versione (pulsante «Aggiorna Claude»).
 param([switch]$Aggiorna)
 $ErrorActionPreference = "Continue"
-try { $Host.UI.RawUI.WindowTitle = "Ingeniotec Vox - Claude Code" } catch {}
+try {
+    $Host.UI.RawUI.WindowTitle = "Ingeniotec Vox - Claude Code"
+    # blu su ogni PC: la guida e i messaggi di Vox la chiamano «finestra blu»
+    $Host.UI.RawUI.BackgroundColor = "DarkBlue"
+    $Host.UI.RawUI.ForegroundColor = "White"
+    Clear-Host
+} catch {}
 
 function Find-Claude {
     $c = Get-Command claude -ErrorAction SilentlyContinue
@@ -97,6 +103,10 @@ function Update-Claude($exe) {
 }
 
 $exe = Find-Claude
+if ($exe -and -not (Get-ClaudeVersion $exe)) {
+    Write-Host "Claude Code è installato ma non risponde: lo reinstallo." -ForegroundColor Yellow
+    $exe = $null
+}
 if ($Aggiorna -and $exe) { Update-Claude $exe }
 if ($exe) {
     Write-Host "Claude Code è già installato: $exe"
@@ -107,8 +117,10 @@ if ($exe) {
     } catch {
         Write-Host "Download non riuscito: $($_.Exception.Message)" -ForegroundColor Red
     }
-    $exe = Find-Claude
-    if (-not $exe) {
+    # quello appena installato viene prima di un'altra copia rovinata nel PATH
+    $nuovo = Join-Path $env:USERPROFILE ".local\bin\claude.exe"
+    $exe = if ((Test-Path $nuovo) -and (Get-ClaudeVersion $nuovo)) { $nuovo } else { Find-Claude }
+    if (-not $exe -or -not (Get-ClaudeVersion $exe)) {
         Write-Host ""
         Write-Host "Claude Code non risulta installato." -ForegroundColor Red
         Write-Host "Controlla la connessione a internet e riprova da Vox con «Installa e collega Claude»,"
@@ -126,7 +138,7 @@ if ($st -and $st.loggedIn) {
 
 Write-Host ""
 Write-Host "Ora colleghiamo l'account Claude." -ForegroundColor Cyan
-Write-Host "Si aprirà il browser: accedi con l'account aziendale e conferma."
+Write-Host "Si aprirà il browser: accedi con l'account Claude aziendale e conferma."
 Write-Host "Se il browser non si apre, copia nel browser l'indirizzo che compare qui sotto."
 Write-Host ""
 & $exe auth login
