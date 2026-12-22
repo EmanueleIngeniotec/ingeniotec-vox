@@ -123,6 +123,39 @@ def test_numero_cambiato_nella_citazione() -> None:
     assert done[0]["esito"] == "correggere", "12 e dodici sono lo stesso numero"
 
 
+def test_minuti_codici_e_orari() -> None:
+    tr = ("[0:12:10] Persona A: allora qui installiamo dieci pompe di rilancio nuove\n[0:12:15] Persona B: va bene\n"
+          "[0:12:20] Persona A: il quadro generale è AB 123 e parte lunedì alle 14 e 30")
+
+    def one(**k):
+        return verifica.applica(REP, {"modifiche": [ch("D1", **k)]}, tr)[1][0]["esito"]
+    q = "allora qui installiamo {} pompe di rilancio nuove"
+    assert one(testo="Dieci pompe", citazione=q.format("dieci")) == "correggere"
+    assert one(testo="15 pompe", citazione=q.format("15")) == "da_verificare", "15 è un minuto di riga"
+    assert one(testo="Commessa AB123", citazione="il quadro generale è AB123 e parte lunedì") == "correggere"
+    assert one(testo="Commessa AB132", citazione="il quadro generale è AB132 e parte lunedì") == "da_verificare"
+    assert one(testo="Si parte alle 14:30", citazione="e parte lunedì alle 14 e 30") == "correggere"
+    assert one(testo="Si parte alle 15:30", citazione="e parte lunedì alle 14 e 30") == "da_verificare"
+    assert verifica.numeri("dal 3.5.2026, a 0:25 del video, alle 11:00") == {3, 5, 2026, 11}
+
+
+def test_spostato_alla_persona_esatta() -> None:
+    rep = copy.deepcopy(REP)
+    rep["partecipanti"] = [{"nome": n, "ruolo": ""} for n in ("Marco", "Marco Rossi", "Anna Neri")]
+    rep["interventi"] = [{"persona": n, "contributi": [{"testo": f"frase di {n}", "min": "0:01:00"}]}
+                         for n in ("Marco", "Marco Rossi", "Anna Neri")]
+    r, _ = verifica.applica(rep, {"modifiche": [ch("I3.1", testo="Manda la planimetria", chi="Marco Rossi",
+                                                   citazione="la planimetria la mando io entro giovedì")]}, TR)
+    assert [len(p["contributi"]) for p in r["interventi"]] == [1, 2] and r["interventi"][1]["persona"] == "Marco Rossi"
+
+
+def test_conta_dei_dubbi() -> None:
+    rep = copy.deepcopy(REP)
+    rep["decisioni"][0]["testo"] += " (da verificare)"
+    rep["argomenti"][0]["punti"][0] += " (parola capita male nell'audio, da verificare)"
+    assert verifica.da_verificare(rep) == (1, 1)
+
+
 def test_titoli() -> None:
     q = "per i cavi mettiamo il venticinque, non il sedici"
     r, _ = run(ch("N1", testo="Sezione dei cavi", citazione=q), ch("N0", "da_verificare"))
@@ -192,6 +225,14 @@ def test_rete_di_sicurezza_sul_testo() -> None:
     hit = rub.cautela(rep, b, ["Marco", MR], "allora Marco puoi chiedere a Andrea Esempin")
     assert hit == [MV] and rep["sintesi"] == ["Marco e Mario Rossi sentono Andrea Esempini."], (hit, rep)
     assert rep["partecipanti"][0] == {"nome": "Marco", "ruolo": ""} and rep["partecipanti"][1]["ruolo"]
+    rep = {"partecipanti": [], "sintesi": ["Marco Verdi farà il calcolo."]}
+    rub.cautela(rep, b, ["Marco"], "ok Marco vedi il disegno, le tende sono verdi")
+    assert rep["sintesi"] == ["Marco farà il calcolo."], "parole comuni simili al cognome"
+    rep = {"partecipanti": [], "sintesi": ["Marco Verdi farà il calcolo."]}
+    assert rub.cautela(rep, b, ["Marco"], "allora Marco Verdi puoi guardare tu?") == [], "cognome detto"
+    rep = {"partecipanti": [], "sintesi": ["Mario Rossini propone."]}
+    rub.cautela(rep, b, ["Mario Rossini"], "buongiorno a tutti")
+    assert rep["sintesi"] == ["Mario Rossini propone."], "un cognome dentro un altro"
 
 
 def test_salva_e_rilegge() -> None:

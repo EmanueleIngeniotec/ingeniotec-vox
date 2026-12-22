@@ -44,6 +44,49 @@ def test_chi_parla_al_microfono() -> None:
     assert diarize.mic_shares(others + me, me, units)[2] < 0.5, "la sola energia sbaglierebbe"
 
 
+def test_casse_vicine() -> None:
+    """Eco a 3 dB sotto la riunione: gli altri restano gli altri, non diventano «?»."""
+    sr, rng = ingresso.SAMPLE_RATE, np.random.default_rng(4)
+    others = np.repeat(rng.random(120), sr // 2)[:60 * sr].astype(np.float32) * 0.2 * \
+        rng.standard_normal(60 * sr).astype(np.float32)
+    others[:20 * sr] = 0
+    me = np.zeros(60 * sr, np.float32)
+    me[2 * sr:14 * sr] = rng.standard_normal(12 * sr).astype(np.float32) * 0.1
+    mic = me + np.roll(others, 400) * 10 ** (-3 / 20)
+    v = diarize.mic_verdict(others + mic, mic, [(0, 3, 6), (1, 25, 28), (2, 40, 43), (3, 50, 53)])
+    assert list(v) == [1, 0, 0, 0], v
+
+
+def test_taglio_al_cambio_di_microfono() -> None:
+    w = words((0, .4, "la"), (.4, .8, "mando"), (.8, 1.4, "subito"), (1.5, 2.2, "va"), (2.2, 3, "bene"))
+    mine = np.array([True] * 15 + [False] * 15)
+    u = diarize.split_on_mic([(0, 0, 3.0)], [seg("", 0, 3, parole=w)], mine, np.ones(30, bool))
+    assert u == [(0, 0, 1.4), (0, 1.5, 3.0)], u
+    one = np.array([True] * 26 + [False] * 4)
+    assert diarize.split_on_mic([(0, 0, 3.0)], [seg("", 0, 3, parole=w)], one, np.ones(30, bool)) == [(0, 0, 3.0)]
+
+
+def test_quale_traccia_e_il_microfono() -> None:
+    a, b = np.array([1, 0, 0], np.float32), np.array([0, 1, 0], np.float32)     # chi registra, un altro
+    units = [(k, k * 10.0, k * 10.0 + 8) for k in range(8)]
+    emb = np.stack([a if k % 2 else b for k in range(8)])
+    w = np.full(8, 8.0)
+    mine = np.array([1.0 if k % 2 else 0.0 for k in range(8)])
+    v = {2: 1 - mine, 1: mine}      # la 2, candidata di solito, qui è l'audio degli altri
+    assert diarize.choose_mic(v, units, emb, w, saved=a)[:2] == (1, False)
+    lit = [{"t": t, "riquadri": [] if int(t // 10) % 2 else [[0, 0, 9, 9]]} for t in np.arange(0.5, 80, 1.0)]
+    assert diarize.choose_mic(v, units, emb, w, lights=lambda: lit)[:2] == (1, False), "dai riquadri"
+    assert diarize.choose_mic({2: 1 - mine}, units, emb, w, lights=lambda: lit)[0] is None, "non è il microfono"
+    assert diarize.choose_mic(v, units, emb, w)[:2] == (2, True), "senza prove: la 2, ma incerta"
+    assert diarize.choose_mic({2: mine}, units, emb, w)[:2] == (2, False), "come da guida"
+
+
+def test_microfono_diverso_dall_impronta() -> None:
+    a, b, c = np.eye(3, dtype=np.float32)
+    stats = {1: {"db": -20, "centro": b}, 2: {"db": -40, "centro": c}}
+    assert diarize.pick_recorder(stats, saved=a)[:2] == (1, True), "più forte ma non è la sua voce: incerto"
+
+
 def test_pezzo_in_dubbio_resta_senza_nome() -> None:
     diar, emb, evid, ans, n = world(["Persona A", "Persona A", ""], voice_of=lambda k: "V1" if k < 2 else diarize.DOUBT)
     diar["voci"] = [v for v in diar["voci"] if v["id"] != diarize.DOUBT]
@@ -105,6 +148,11 @@ def test_lingua_di_ogni_tratto() -> None:
     assert p.detect_language(0)[0][0][0] == "<|en|>" and p.lang == "en" and not p.mixed
     m.out = [("<|pt|>", 0.6), ("<|it|>", 0.3), ("<|en|>", 0.1)]
     assert p.detect_language(0)[0][0][0] == "<|it|>" and p.lang == "it", "portoghese mai sentito: è un accento"
+    m.out = [("<|it|>", 0.96), ("<|en|>", 0.03)]
+    assert transcribe.PerWindow(m, "en").detect_language(0)[0][0][0] == "<|it|>", "italiano in una call inglese"
+    m.out = [("<|de|>", 0.97), ("<|it|>", 0.01)]
+    assert p.detect_language(0)[0][0][0] == "<|de|>", "tedesco sicuro"
+    m.out = [("<|pt|>", 0.6), ("<|it|>", 0.3), ("<|en|>", 0.1)]
     assert transcribe.PerWindow(m, "it", ["pt"]).detect_language(0)[0][0][0] == "<|pt|>"
     m.out = [("<|en|>", 0.45), ("<|it|>", 0.43)]
     assert p.detect_language(0)[0][0][0] == "<|it|>" and p.lang == "it" and p.mixed, "incerta: la principale"

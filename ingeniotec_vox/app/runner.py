@@ -56,6 +56,8 @@ ERRORS = {
               "riprendi il lavoro da «Lavori recenti».",
     "word": "Microsoft Word non ha creato i PDF. Chiudi eventuali finestre di Word bloccate e "
             "riprendi il lavoro.",
+    "aperto": "Vox non può riscrivere un documento perché è aperto in un altro programma. "
+              "Non si è perso nulla.",
     "registrazione": "Questa registrazione non si può elaborare così com'è.",
     "ambiente": "Il PC non è pronto per l'elaborazione.",
     "altro": "Si è verificato un errore imprevisto. Il lavoro è salvato e si può riprendere; "

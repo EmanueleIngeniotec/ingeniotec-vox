@@ -650,6 +650,12 @@ class MainWindow(QMainWindow):
         if not self._validate():
             return
         d, rec = self._new_record()
+        # già elaborata da una versione precedente, con un altro nome della cartella
+        if not runner.read_record(d):
+            for other, r in runner.recent_jobs(self.out_root()):
+                if r.get("video") == rec["video"] and r.get("tipo") == rec["tipo"]:
+                    d = other
+                    break
         self.settings.setValue("modo", "call" if self.rb_call.isChecked() else "lezione")
         self.settings.setValue("corso", self.course.text().strip())
         self.settings.setValue("chi_registra", self.recorder.text().strip())

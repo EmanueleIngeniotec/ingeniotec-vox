@@ -12,9 +12,15 @@ from pathlib import Path
 SALVATO = "da verificare: il file non dice quando è stata registrata, è la data in cui è stato salvato"
 WHATSAPP = "da verificare: è la data in cui WhatsApp ha inviato o salvato il file"
 ORA = "ora da verificare"
+FILE = "da verificare: sono la data e l'ora scritte nel file da chi l'ha creato o convertito"
 
-D = r"(?<!\d)(20\d\d)[-_./ ]?(0[1-9]|1[0-2])[-_./ ]?(0[1-9]|[12]\d|3[01])"       # 2026-06-18, 20260618, 2026_06_18
-T = r"([01]\d|2[0-3])[-_.: ]?([0-5]\d)(?:[-_.: ]?([0-5]\d))?(?!\d)"                # 14-35-18, 143518, 14_35
+# 2026-06-18, 20260618, 2026_06_18; non «18-06-2026 10-12», dove 2026 è la fine di una data all'italiana
+D = r"(?<!\d)(?<!\d[-_./ ])(20\d\d)[-_./ ]?(0[1-9]|1[0-2])[-_./ ]?(0[1-9]|[12]\d|3[01])"
+ITA = r"(?<!\d)(0?[1-9]|[12]\d|3[01])[-_./ ](0?[1-9]|1[0-2])[-_./ ](20\d\d)"      # 18-06-2026, 3.5.2026
+# 14-35-18, 143518, 14_35; quattro cifre attaccate solo se non sono altro (1920x1080, 1700 kVA)
+T = (r"(?:([01]?\d|2[0-3])[-_.: ]([0-5]\d)(?:[-_.: ]([0-5]\d))?|([01]\d|2[0-3])([0-5]\d)([0-5]\d)"
+     r"|([01]\d|2[0-3])([0-5]\d)(?![ _]*[a-zA-Z]))(?!\d)")
+FUSI = r"(?:E[SD]T|C[SD]T|M[SD]T|P[SD]T|AK[SD]T|HST|BST|WES?T|EES?T|MSK|IST|JST|KST|SGT|AE[SD]T|BRT|SAST|GST|CAT|EAT|WAT)"
 SEP = r"(?:[-_ T.,]{1,3}|\s+(?:at|alle(?: ore)?|ore)\s+)"
 
 
@@ -47,25 +53,45 @@ def dal_nome(stem: str, created: datetime | None = None) -> Quando | None:
         t = _local(*m.groups(), tz=timezone.utc) if m else None
         if t:
             return Quando(t, True)
-    m = re.search(D + SEP + T, stem)
+    m, groups = re.search(D + SEP + T, stem), None
     if m:
-        t = _local(*m.groups())
+        groups = m.groups()
+    else:
+        m = re.search(ITA + SEP + T, stem)
+        if m:
+            g = m.groups()
+            groups = (g[2], g[1], g[0], *g[3:])
+    if m:
+        clock = [x for x in groups[3:] if x]        # ore, minuti e, se ci sono, secondi
+        tail = stem[m.end():m.end() + 12]
+        half = re.match(r"\s*([ap])\.?\s?m\b", tail, re.I)
+        if half:                                # orologio a 12 ore
+            h = int(clock[0])
+            if not 1 <= h <= 12:
+                day = _local(*groups[:3])
+                return Quando(day, False, ORA) if day else None
+            clock[0] = h % 12 + (12 if half[1].lower() == "p" else 0)
+        parts = (*groups[:3], *clock)
+        t = _local(*parts)
         if t:
-            tail = stem[m.end():m.end() + 12]
             z = re.match(r"\s*(?:UTC|GMT)\s*(?:([+-])(\d{1,2})(?:[:_]?(\d\d))?)?", tail)
             if z:       # Meet «(2026-06-18 at 14_35 GMT+2)»
                 off = timedelta(hours=int(z[2] or 0), minutes=int(z[3] or 0)) * (-1 if z[1] == "-" else 1)
-                t = _local(*m.groups(), tz=timezone(off)) or t
-            elif re.match(r"\s*(?!CES?T\b)[A-Z]{3,4}\b", tail):     # sigla di un altro fuso (EST, PST…)
+                t = _local(*parts, tz=timezone(off)) or t
+            elif re.match(rf"\s*{FUSI}\b", tail):     # sigla di un altro fuso (EST, PST…)
                 return Quando(t, False, ORA)
             elif created:
                 # nome in UTC senza dirlo (Teams di qualche anno fa): coincide con l'ora di creazione in UTC
-                utc = _local(*m.groups(), tz=timezone.utc)
+                utc = _local(*parts, tz=timezone.utc)
                 if utc and abs(utc - created) < timedelta(minutes=2) <= abs(t - created):
                     t = utc
             return Quando(t, True)
     m = re.search(D + r"(?!\d)", stem)
-    t = _local(*m.groups()) if m else None
+    if m:
+        t = _local(*m.groups())
+    else:
+        m = re.search(ITA + r"(?!\d)", stem)
+        t = _local(m[3], m[2], m[1]) if m else None
     return Quando(t, False) if t else None
 
 
@@ -91,7 +117,7 @@ def _dal_file(path: Path) -> tuple[datetime | None, Quando | None]:
         return t, Quando(t - length, True)
     if "obs" in tags.get("encoder", "").lower() or "obs" in tags.get("encoding_tool", "").lower():
         return t, Quando(t, True)
-    return t, Quando(t, False, ORA)
+    return t, Quando(t, False, FILE)
 
 
 def quando(path: Path) -> Quando:

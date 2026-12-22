@@ -30,6 +30,7 @@ def resolve_model(explicit: str | None = None) -> str:
 LANG_WINDOWS = 8            # punti della call in cui si riconosce la lingua
 LANG_SHARE = 0.2            # quota minima perché una seconda lingua conti
 LANG_SURE = 0.55            # lingua di un tratto: sotto questa probabilità vale quella principale
+LANG_CERTAIN = 0.95         # sicurezza con cui si accetta anche una lingua mai sentita prima
 LANG_REAL = 0.05            # quota del parlato oltre la quale una seconda lingua c'è davvero
 LOGPROB_MIN = -0.5          # sotto, la frase è trascritta con poca sicurezza (tarato sulle call del 2026)
 WORD_PROB_MIN = 0.45        # probabilità media delle parole, idem
@@ -69,10 +70,11 @@ class PerWindow:
     scegliere la lingua di ogni tratto e se è molto incerta usa quella principale."""
 
     def __init__(self, model, main: str, allowed=()):
-        """`allowed`: lingue ammesse oltre alla principale e all'inglese (quelle sentite più volte): un
-        accento straniero passa facilmente per spagnolo o portoghese, e il testo uscirebbe tradotto."""
+        """`allowed`: lingue ammesse oltre a italiano, inglese e alla principale (quelle sentite più volte).
+        Le altre solo se il modello è molto sicuro: un accento straniero passa facilmente per spagnolo o
+        portoghese, e il testo uscirebbe tradotto."""
         self._model, self.main = model, main
-        self.allowed = {main, "en", *allowed}
+        self.allowed = {main, "it", "en", *allowed}
         self.lang, self.mixed = main, False         # tratto in corso, letto da chi riceve i segmenti
 
     def __getattr__(self, name):
@@ -80,7 +82,9 @@ class PerWindow:
 
     def detect_language(self, *args, **kw):
         results = self._model.detect_language(*args, **kw)
-        ranked = [x for x in results[0] if x[0].strip("<|>") in self.allowed] or list(results[0])
+        ranked = list(results[0])
+        if not ranked or ranked[0][1] < LANG_CERTAIN:
+            ranked = [x for x in ranked if x[0].strip("<|>") in self.allowed] or ranked
         total = sum(p for _, p in ranked) or 1.0
         ranked = [(tok, p / total) for tok, p in ranked]
         if ranked:

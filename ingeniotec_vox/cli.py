@@ -95,6 +95,8 @@ def main(argv: list[str] | None = None) -> int:
         return _fail(ERR_CLAUDE, "claude", f"{exc}")
     except PdfError as exc:
         return _fail(ERR_WORD, "word", f"{exc} Chiudere eventuali finestre di Word bloccate e riprendere.")
+    except pipeline_call.FileAperto as exc:
+        return _fail(ERR_ALTRO, "aperto", str(exc))
     except RegistrazioneError as exc:
         return _fail(ERR_ALTRO, "registrazione", str(exc))
     except Exception as exc:

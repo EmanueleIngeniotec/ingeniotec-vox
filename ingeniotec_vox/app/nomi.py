@@ -65,9 +65,9 @@ class NamesDialog(QDialog):
         book = rub.pulita(_load(self.work, RUBRICA) or {})
         rec = (_load(self.work, RECORD) or {}).get("opzioni", {}).get("chi_registra") or ""
         labels = [*people, *(n for n in nomi["persone"] if n), rec]
-        for n in [*nomi["persone"], *(p["nome"] for p in book["persone"])]:
-            if n not in people:
-                people.append(n)
+        # una sola forma per persona, quella che esce nel report («Rossi Mario» → «Mario Rossi»)
+        names = [*people, *nomi["persone"], *(p["nome"] for p in book["persone"])]
+        people = list(dict.fromkeys(rub.completo(n, book, labels) for n in names if n))
 
         lay = QVBoxLayout(self)
         intro = QLabel(

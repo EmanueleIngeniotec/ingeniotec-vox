@@ -104,7 +104,7 @@ def build_dispensa(st: dict, caps: list[dict], meta: dict, dst: Path, exam: bool
     """`exam`: corso con esame (peso per l'esame, prova pratica); altrimenti lezione generica."""
     d = Doc(header_text=_header(meta), theme='dispensa')
     d.title(f"{_lesson(meta)} – {st['titolo']}" if meta.get('numero') else st['titolo'])
-    bits = ['Dispensa di studio', f"lezione del {meta['data']}"]
+    bits = ['Dispensa di studio', f"lezione del {meta['data']}" + (' (data da verificare)' if meta.get('nota_data') else '')]
     if st['docente']:
         bits.append(f"docente {st['docente']}")
     bits.append(f"fonti: registrazione della lezione (circa {round(meta['durata'] / 60)} min) "
@@ -152,6 +152,8 @@ def build_scheda(sc: dict, st: dict, meta: dict, dispensa_name: str, dst: Path, 
     d = Doc(header_text=_header(meta), theme='dispensa')
     d.title(f"Scheda di ripasso – {_lesson(meta)}" if meta.get('numero') else "Scheda di ripasso")
     when = f"{_lesson(meta)} ({meta['data']})" if meta.get('numero') else f"Lezione del {meta['data']}"
+    if meta.get('nota_data'):
+        when += ' (data da verificare)'
     bits = [meta.get('corso'), when, st['titolo'], f"per i dettagli vedi *{dispensa_name}*"]
     d.subtitle(' · '.join(b for b in bits if b))
     d.h1('In una frase')

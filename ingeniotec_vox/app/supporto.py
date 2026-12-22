@@ -29,6 +29,11 @@ FRAME = re.compile(r'^\s*File "([^"]+)", line (\d+)(?:, in (.+))?$')
 def pulisci(msg: str) -> str:
     """Messaggio d'errore senza ciò che può essere riservato: testi tra virgolette, percorsi, indirizzi."""
     msg = msg.splitlines()[0] if msg else ""
+    # ciò che dice Claude Code è testo libero: resta il codice numerico, se c'è
+    m = re.match(r"(Errore da Claude|Risposta non valida da Claude Code)\b(.*)", msg)
+    if m:
+        code = re.search(r"\b(?:codice )?(\d{1,3})\b", m[2])
+        return m[1] + (f" ({code[1]})" if code else "")
     msg = re.sub(r"«[^»]*(»|$)|“[^”]*(”|$)|\"[^\"]*(\"|$)|(?<![A-Za-zÀ-ÿ])'(?:[^']|(?<=[A-Za-zÀ-ÿ])'(?=[A-Za-zÀ-ÿ]))*('|$)",
                  "<…>", msg)
     msg = re.sub(r"(?i)(?:\b[a-z]:[\\/]|\\\\|//|\bfile:).*$", "<percorso>", msg)

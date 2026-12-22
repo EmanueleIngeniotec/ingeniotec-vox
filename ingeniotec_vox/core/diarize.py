@@ -29,7 +29,7 @@ import os
 import sys
 from pathlib import Path
 
-from .ingresso import (SAMPLE_RATE, SPARSE_KEYS, key_frames, key_interval, mic_pair, open_media, picture,
+from .ingresso import (SAMPLE_RATE, SPARSE_KEYS, key_frames, key_interval, keys_decode, mic_pair, open_media, picture,
                        speech_audio, time_origin, video_stream)
 
 MODEL_DIRNAME = "diarizzazione"
@@ -37,6 +37,7 @@ EMBEDDING_MODEL = "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
 
 UNIT_SECONDS = 3.0      # lunghezza indicativa di un pezzo di parlato
 PAUSE = 0.35            # s di silenzio tra due parole: possibile cambio di chi parla
+MIN_RUN = 0.6           # s: parole di fila sotto questa durata non si staccano al cambio microfono/altri
 MIN_PIECE = 1.5         # s: a una pausa si taglia solo se il pezzo dura almeno così
 MIN_TURN = 1.0          # un turno più corto dentro un segmento non si stacca (un «sì» sovrapposto)
 MIN_UNIT = 1.0          # pezzi più corti si allargano attorno al centro
@@ -46,7 +47,11 @@ MERGE_SMALL = 0.35      # … se la somiglianza è almeno questa, altrimenti res
 MIC_SHARE = 0.5         # quota di un pezzo (tempo o energia) che viene dal microfono: da qui parla chi registra
 MIC_DOUBT = (0.2, 0.15) # quota del tempo e dell'energia da cui chi parla resta in dubbio («?»)
 DOUBT = "V?"            # voce dei pezzi in dubbio: non è una persona, non prende mai un nome
-MIC_MAX = 0.9           # se il microfono domina quasi tutto il parlato, la traccia 2 non è il solo microfono
+MIC_MAX = 0.9           # se il microfono domina quasi tutto il parlato può essere una copia di tutto l'audio …
+MIC_OVER = 0.7          # in un decimo di secondo: quota dell'energia oltre la quale domina il microfono
+MIC_SILENT = 2.0        # … ma se tace per almeno questi secondi mentre parla un altro, è il vero microfono
+LIT_MINE, LIT_OTHERS = 0.4, 0.6     # quota di fotogrammi con un riquadro evidenziato mentre parla una traccia:
+                        # il riquadro di chi registra non si evidenzia mai, quello degli altri quasi sempre
 LOUD_GAP = 4.0          # dB: di tanto chi registra deve superare gli altri nel microfono per essere certo
 PRINT_MIN = 0.40        # somiglianza minima con l'impronta salvata di chi registra …
 PRINT_MARGIN = 0.10     # … e vantaggio sulla seconda voce per contare
@@ -195,12 +200,8 @@ def mic_shares(mix, mic, units, hop: int = 160):
     return np.where(e_mix > 1e-9, np.minimum(e_mic / np.maximum(e_mix, 1e-9), 2.0), 0.0)
 
 
-def mic_verdict(mix, mic, units, hop: int = 1600):
-    """Per ogni pezzo: 1 parla chi è al microfono, 0 parlano gli altri, 0.5 non si sa.
-
-    La sola energia del pezzo sbaglia quando le voci si toccano: il microfono è spesso 15 dB sotto l'audio
-    della riunione, e mezzo secondo di un altro copre tre secondi di chi registra. Si contano quindi i
-    decimi di secondo in cui il microfono è attivo e domina; l'energia resta come seconda prova."""
+def mic_frames(mix, mic, hop: int = 1600):
+    """Per ogni decimo di secondo: (domina il microfono, c'è voce, parla solo un altro)."""
     import numpy as np
 
     n = min(len(mix), len(mic)) // hop
@@ -219,8 +220,55 @@ def mic_verdict(mix, mic, units, hop: int = 1600):
         on = max(float(np.percentile(quiet, 15)) + 6, float(np.percentile(quiet, 98)) - 25, -60.0)
     else:
         on = max(float(np.percentile(d_mic, 98)) - 25, -60.0)
-    mine = (d_mic > on) & (e_mic >= 0.5 * e_mix)
-    voice = mine | (d_mix > max(float(np.percentile(d_mix, 95)) - 30, -60.0))
+    mine = (d_mic > on) & (e_mic >= MIC_OVER * e_mix)
+    loud = d_mix > max(float(np.percentile(d_mix, 95)) - 30, -60.0)
+    return mine, mine | loud, loud & (e_mic < 0.1 * e_mix)
+
+
+def split_on_mic(units: list, segments: list[dict], mine, voice) -> list:
+    """Taglia i pezzi tra una parola e l'altra dove si passa dal microfono agli altri: ai cambi di turno
+    le parole di uno non restano nel pezzo dell'altro."""
+    out = []
+    for i, u0, u1 in units:
+        words = [w for w in segments[i].get("parole") or [] if u0 - 1e-6 <= w[0] < u1 - 1e-6]
+        runs: list[list] = []       # [dal microfono?, prima parola, ultima, secondi]
+        for w in words:
+            a, b = int(w[0] * 10), max(int(w[0] * 10) + 1, int(round(w[1] * 10)))
+            v = int(voice[a:b].sum())
+            who = bool(mine[a:b].sum() * 2 >= v) if v else (runs[-1][0] if runs else None)
+            if runs and (runs[-1][0] == who or runs[-1][0] is None):
+                runs[-1] = [who if runs[-1][0] is None else runs[-1][0], runs[-1][1], w, runs[-1][3] + w[1] - w[0]]
+            else:
+                runs.append([who, w, w, w[1] - w[0]])
+        while len(runs) > 1 and min(r[3] for r in runs) < MIN_RUN:
+            k = min(range(len(runs)), key=lambda x: runs[x][3])
+            j = max((x for x in (k - 1, k + 1) if 0 <= x < len(runs)), key=lambda x: runs[x][3])
+            a, b = min(j, k), max(j, k)
+            runs[a:b + 1] = [[runs[j][0], runs[a][1], runs[b][2], runs[a][3] + runs[b][3]]]
+            m = 0
+            while m + 1 < len(runs):
+                if runs[m][0] == runs[m + 1][0]:
+                    runs[m:m + 2] = [[runs[m][0], runs[m][1], runs[m + 1][2], runs[m][3] + runs[m + 1][3]]]
+                else:
+                    m += 1
+        if len(runs) < 2:
+            out.append((i, u0, u1))
+            continue
+        edges = [u0, *(r[1][0] for r in runs[1:]), u1]
+        out += [(i, a, max(min(b, r[2][1]), a + 0.05) if b != u1 else b) for a, b, r in zip(edges, edges[1:], runs)]
+    return out
+
+
+def mic_verdict(mix, mic, units, hop: int = 1600, frames=None):
+    """Per ogni pezzo: 1 parla chi è al microfono, 0 parlano gli altri, 0.5 non si sa.
+
+    La sola energia del pezzo sbaglia quando le voci si toccano: il microfono è spesso 15 dB sotto l'audio
+    della riunione, e mezzo secondo di un altro copre tre secondi di chi registra. Si contano quindi i
+    decimi di secondo in cui il microfono è attivo e domina; l'energia resta come seconda prova."""
+    import numpy as np
+
+    mine, voice, _ = frames or mic_frames(mix, mic, hop)
+    n = len(mine)
     energy = mic_shares(mix, mic, units)
     out = np.zeros(len(units))
     for k, (_, u0, u1) in enumerate(units):
@@ -229,7 +277,8 @@ def mic_verdict(mix, mic, units, hop: int = 1600):
         r = mine[a:b].sum() / max(int(voice[a:b].sum()), 1)
         if r >= MIC_SHARE or energy[k] >= MIC_SHARE:
             out[k] = 1
-        elif r >= MIC_DOUBT[0] or energy[k] >= MIC_DOUBT[1]:
+        # l'energia da sola non basta per il dubbio: con le casse vicine l'eco è sempre lì
+        elif r >= MIC_DOUBT[0] or (energy[k] >= MIC_DOUBT[1] and r >= MIC_DOUBT[0] / 2):
             out[k] = 0.5
     return out
 
@@ -271,6 +320,8 @@ def pick_recorder(stats: dict, saved=None) -> tuple:
     margin = sims[near[0]] - sims[near[1]]
     print_ok = sims[near[0]] >= PRINT_MIN and margin >= PRINT_MARGIN
     why_print = f"la più simile all'impronta salvata ({sims[near[0]]:.2f}, +{margin:.2f})"
+    if max(sims.values()) < PRINT_MIN:
+        return loud[0], True, f"{why_loud}, ma nessuna voce del microfono somiglia all'impronta salvata"
     if near[0] == loud[0]:
         return loud[0], not (loud_ok or print_ok), f"{why_loud} e {why_print}"
     if print_ok and not loud_ok:
@@ -458,10 +509,52 @@ def _by_segment(pezzi: list, n_seg: int, key: int = 2) -> list[dict]:
     return out
 
 
+def _alone(emb, weights, threshold: float, saved) -> bool:
+    """Tutto il microfono è una voce sola, ed è quella di chi registra: ha parlato quasi solo lui."""
+    if saved is None or not len(emb):
+        return False
+    lab = _cluster(emb, weights, threshold)
+    talk = {g: float(weights[lab == g].sum()) for g in set(lab.tolist())}
+    top = max(talk, key=talk.get)
+    return talk[top] >= 0.85 * sum(talk.values()) and \
+        float(_centroid(emb[lab == top], weights[lab == top]) @ saved) >= PRINT_MIN
+
+
+def choose_mic(verdicts: dict, units: list, emb, weights, saved=None, lights=None) -> tuple:
+    """Quale traccia è il solo microfono: (numero o None, scelta incerta, motivo).
+
+    Di norma è la 2, ma le tracce di OBS si possono impostare in qualsiasi modo, e scambiare il microfono
+    con l'audio degli altri darebbe a chi registra le parole di tutti. Si controlla con l'impronta salvata
+    della sua voce e, se non basta, con i riquadri: il suo non si evidenzia mai mentre parla."""
+    first = next(iter(verdicts))
+    said = {k: (v == 1) for k, v in verdicts.items()}
+    if saved is not None:
+        sims = {k: float(_centroid(emb[m], weights[m]) @ saved) if m.any() else -1.0 for k, m in said.items()}
+        best = max(sims, key=sims.get)
+        rest = [s for k, s in sims.items() if k != best]
+        if sims[best] >= PRINT_MIN and (not rest or sims[best] - max(rest) >= PRINT_MARGIN):
+            return best, False, "" if best == first else f"microfono sulla traccia {best} (impronta {sims[best]:.2f})"
+    rate = {}
+    for k, m in said.items():
+        mine = [(units[i][1], units[i][2]) for i in range(len(units)) if m[i]]
+        seen = [bool(f["riquadri"]) for f in (lights() if lights and mine else [])
+                if any(a + LAG / 2 <= f["t"] <= b + LAG / 2 for a, b in mine)]
+        if len(seen) >= 5:
+            rate[k] = sum(seen) / len(seen)
+    clear = sorted((k for k in rate if rate[k] <= LIT_MINE), key=rate.get)
+    if clear:
+        return clear[0], False, "" if clear[0] == first else f"microfono sulla traccia {clear[0]} (dai riquadri)"
+    if rate and all(rate.get(k, 0) >= LIT_OTHERS for k in verdicts):
+        return None, False, "mentre parla la traccia 2 si evidenziano i riquadri degli altri: non è il microfono"
+    return first, len(verdicts) > 1 or bool(rate), "non è certo quale traccia sia il microfono"
+
+
 def diarize(audio: Path, segments: list[dict], threshold: float = THRESHOLD,
-            threads: int | None = None, progress=None, saved_print=None):
+            threads: int | None = None, progress=None, saved_print=None, lights=None):
     """Assegna una voce a ogni segmento di Whisper. `audio`: video o audio della call.
     `saved_print`: impronta salvata di chi registra, aiuta a sceglierlo tra le voci del microfono.
+    `lights`: funzione che dà i riquadri evidenziati del video, usata solo se serve a capire quale
+    traccia è il microfono.
 
     Restituisce (risultato, impronte): il risultato va nel checkpoint `voci.json`, tranne
     `trascrizione` (i segmenti divisi ai cambi di voce, che sostituiscono quelli di Whisper);
@@ -475,25 +568,41 @@ def diarize(audio: Path, segments: list[dict], threshold: float = THRESHOLD,
     if not units:
         return ({"modello": EMBEDDING_MODEL, "soglia": threshold, "microfono": mic_info, "voci": [],
                  "segmenti": [], "pezzi": [], "trascrizione": segments}, np.zeros((0, 1), np.float32))
-    emb = _embeddings(samples, units, threads or min(16, os.cpu_count() or 4), progress)
-    weights = np.array([u1 - u0 for _, u0, u1 in units])
 
     # persone nella stanza di chi registra: pezzi in cui parla soprattutto il microfono (traccia 2)
+    views = {}
+    for k in audio_info.get("microfoni") or []:
+        mix0, mic0 = mic_pair(audio, k)
+        views[k] = (mix0, mic0, mic_frames(mix0, mic0))
+    if len(views) == 1:         # con più candidate il taglio si fa sulla prima: cambia poco, i pezzi restano gli stessi
+        view = next(iter(views.values()))
+        units = split_on_mic(units, segments, *view[2][:2])
+    emb = _embeddings(samples, units, threads or min(16, os.cpu_count() or 4), progress)
+    weights = np.array([u1 - u0 for _, u0, u1 in units])
     is_mic = np.zeros(len(units), bool)
     unsure = np.zeros(len(units), bool)
-    if mic is not None:
-        mix0, mic0 = mic_pair(audio)
-        verdict = mic_verdict(mix0, mic0, units)
-        level = mic_levels(mic0, units)
-        is_mic, unsure = verdict == 1, verdict == 0.5
-        q = float(weights[is_mic].sum() / weights.sum())
-        mic_info["quota"] = round(q, 3)
-        if q > MIC_MAX:
-            mic_info["motivo"] = ("la traccia 2 non è il solo microfono (contiene quasi tutto il "
-                                  "parlato): ignorata")
-            is_mic[:] = unsure[:] = False
+    forced = False
+    if views:
+        verdicts = {k: mic_verdict(m, x, units, frames=f) for k, (m, x, f) in views.items()}
+        track, forced, why = choose_mic(verdicts, units, emb, weights, saved_print, lights)
+        mic_info["traccia"] = track
+        if track is None:
+            mic_info["motivo"] = why
         else:
-            mic_info["usata"] = True
+            mix0, mic0, frames = views[track]
+            level = mic_levels(mic0, units)
+            is_mic, unsure = verdicts[track] == 1, verdicts[track] == 0.5
+            q = float(weights[is_mic].sum() / weights.sum())
+            mic_info["quota"] = round(q, 3)
+            if q > MIC_MAX and float(frames[2].sum()) / 10 < MIC_SILENT and not _alone(
+                    emb[is_mic], weights[is_mic], threshold, saved_print):
+                mic_info["motivo"] = (f"la traccia {track} non è il solo microfono (contiene quasi tutto il "
+                                      "parlato): ignorata")
+                is_mic[:] = unsure[:] = False
+            else:
+                mic_info["usata"] = True
+                if why:
+                    mic_info["motivo_traccia"] = why
 
     if unsure.all():
         unsure[:] = False
@@ -525,7 +634,8 @@ def diarize(audio: Path, segments: list[dict], threshold: float = THRESHOLD,
             m = mic_idx[labels[mic_idx] == lab]
             stats[lab] = {"db": float(np.median(level[m])), "centro": _centroid(emb[m], weights[m])}
         rec_lab, incerta, motivo = pick_recorder(stats, saved_print)
-        mic_info.update(incerta=incerta, scelta=motivo, impronta_salvata=saved_print is not None)
+        mic_info.update(incerta=incerta or forced, scelta=motivo + (f"; {why}" if forced else ""),
+                        impronta_salvata=saved_print is not None)
 
     # voci in ordine di tempo parlato
     talk: dict = {}
@@ -837,7 +947,7 @@ def _grab(video: Path, times: list[float]) -> dict:
     res = {}
     if not times:
         return res
-    if key_interval(str(video)) > SPARSE_KEYS:      # cercare ripartirebbe ogni volta da lontano: un solo giro
+    if key_interval(str(video)) > SPARSE_KEYS or not keys_decode(str(video)):      # cercare ripartirebbe ogni volta da lontano: un solo giro
         return _grab_in_order(video, sorted(times))
     with open_media(video) as c:
         st = video_stream(c)

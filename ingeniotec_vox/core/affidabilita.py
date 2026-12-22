@@ -63,8 +63,8 @@ def testo(a: dict) -> str:
     out = f"{a['livello']}: " + ("; ".join(a["motivi"]) if a["motivi"] else "audio chiaro e persone riconosciute")
     if a.get("altre_lingue"):
         out += f". Parte della call è in {' e '.join(a['altre_lingue'])}"
-    n = a.get("da_verificare", 0)
-    if n:
-        out += (". Nel testo c'è un punto" if n == 1 else f". Nel testo ci sono {n} punti") + \
-            " con «(da verificare)»"
+    front, annex = a.get("da_verificare") or (0, 0)
+    if front or annex:
+        out += (f". Punti segnati «da verificare»: {front or 'nessuno'} in questo report, "
+                f"{annex or 'nessuno'} nell'allegato")
     return out

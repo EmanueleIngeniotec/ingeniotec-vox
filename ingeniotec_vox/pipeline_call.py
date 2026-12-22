@@ -73,6 +73,26 @@ def reset_from(job: Job, step: str, steps: dict = STEPS) -> None:
     job.log(f"Checkpoint cancellati dalla fase '{step}' in poi")
 
 
+class FileAperto(RuntimeError):
+    """Un file del lavoro è aperto in un altro programma (di solito il report in Word)."""
+
+    def __init__(self, p: Path):
+        super().__init__(f"«{Path(p).name}» è aperto in un altro programma (Word?): chiudilo e premi «Riprendi».")
+
+
+def docs_free(record: dict) -> None:
+    """Prima di spendere minuti e richieste: i documenti da riscrivere non devono essere aperti in Word."""
+    for f in map(Path, record.get("file", [])):
+        try:
+            if f.is_file():
+                with f.open("r+b"):
+                    pass
+        except PermissionError as exc:
+            raise FileAperto(f) from exc
+        except OSError:
+            pass
+
+
 def _remove(p: Path) -> None:
     for attempt in range(4):
         try:
@@ -83,9 +103,7 @@ def _remove(p: Path) -> None:
             return
         except OSError as exc:      # antivirus o sincronizzazione: spesso passa da solo
             if attempt == 3:
-                raise ingresso.RegistrazioneError(
-                    f"Un file di questo lavoro è aperto in un altro programma ({p.name}): chiudilo e "
-                    "premi «Riprendi».") from exc
+                raise FileAperto(p) from exc
             time.sleep(0.5)
 
 
@@ -167,6 +185,9 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
         return None
     import numpy as np
 
+    def lights():
+        return job.step("riquadri.json", "Riquadri evidenziati nel video", lambda: diarize.scan_highlights(video))
+
     def do_voci():
         last = {"f": 0.0}
 
@@ -176,7 +197,7 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
                 last["f"] = f
                 job.log(f"  impronte delle voci {f:.0%}")
         saved = diarize.load_print(recorder) if recorder else None
-        res, emb = diarize.diarize(video, tr["segments"], progress=prog, saved_print=saved)
+        res, emb = diarize.diarize(video, tr["segments"], progress=prog, saved_print=saved, lights=lights)
         np.save(job.path("voci_impronte.npy"), emb)
         # i segmenti divisi ai cambi di voce sostituiscono quelli di Whisper: gli indici di
         # `voci.json` valgono per questi. Prima si salva la trascrizione, poi (job.step) le voci
@@ -208,6 +229,8 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
         job.log(f"  chi registra (traccia del microfono): {mic.get('chi_registra', '–')}, "
                 f"{mic.get('scelta', '')}" + (" – INCERTO, controlla con «Correggi nomi»"
                                               if mic.get("incerta") else ""))
+        if mic.get("motivo_traccia"):
+            job.log(f"  {mic['motivo_traccia']}")
         if mic.get("impronta_aggiornata"):
             job.log(f"  impronta di {recorder} aggiornata ({mic['impronta_aggiornata']} call)")
         elif mic.get("impronta_non_aggiornata"):
@@ -217,8 +240,7 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
     elif mic:
         job.log("  una sola traccia audio: chi registra non si distingue dagli altri "
                 "(in OBS registra il microfono anche sulla traccia 2, vedi la guida)")
-    riq = job.step("riquadri.json", "Riquadri evidenziati nel video",
-                   lambda: diarize.scan_highlights(video))
+    riq = lights()
     seen = sum(bool(f["riquadri"]) for f in riq)
     if riq:
         job.log(f"  riquadri evidenziati in {seen} fotogrammi chiave su {len(riq)}"
@@ -316,12 +338,13 @@ def run(video: Path, out_root: Path, nome: str | None = None, *, with_transcript
                         "blocco_min": block_minutes, "chi_registra": recorder, "rubrica": rubrica})
 
     def go():
+        docs_free(before)
         prepare(job, video, redo or before.get("rifai"), before, STEPS)
-        book = load_book(job, rubrica)
         old = before.get("opzioni", {}).get("chi_registra")
         if old is not None and old.strip() != recorder.strip() and job.has("nomi.json"):
             job.log("«Chi registra» è cambiato: rifaccio nomi e report")
             reset_from(job, "nomi")
+        book = load_book(job, rubrica)
         return _run(job, video, with_transcript, max_shots, block_minutes, workers, model,
                     recorder.strip(), book)
     return guarded(job, go)
@@ -385,6 +408,10 @@ def guarded(job: Job, fn) -> list[Path]:
     """Esegue il lavoro e ne scrive l'esito in `lavoro.json` (completato, interrotto, errore)."""
     try:
         files = fn()
+    except PermissionError as exc:      # documento aperto in Word mentre lo si riscrive
+        job.record(esito="errore", messaggio=str(FileAperto(exc.filename2 or exc.filename or "Un file")), aggiornato=now())
+        job.log(f"ERRORE: {type(exc).__name__}: {exc}")
+        raise FileAperto(exc.filename2 or exc.filename or "Un file") from exc
     except claude.ClaudeLimitError as exc:
         job.record(esito="limite", messaggio=str(exc), aggiornato=now())
         raise
@@ -641,8 +668,8 @@ def check_report(job: Job, prof: Profile, rep: dict, tr: dict, context: str, nam
             + (f", {count['ignorata']} indicazioni non valide ignorate" if count["ignorata"] else ""))
     # il dettaglio sta solo in report_verificato.json: il log può finire in una segnalazione pubblica
     marked = verifica.da_verificare(new)
-    if marked:
-        affid["da_verificare"] = marked
+    if any(marked):
+        affid["da_verificare"] = list(marked)
     job.save("report_verificato.json", {"report": new, "modifiche": done})
     return new
 

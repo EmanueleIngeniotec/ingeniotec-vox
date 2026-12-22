@@ -15,6 +15,7 @@ La trascrizione è stata analizzata in {tot} parti; qui sotto trovi l'estratto d
 - `punti_aperti`: al massimo 6, ciascuno di al massimo 30 parole.
 - Una proposta che nessuno ha accettato non è una decisione: va nei punti aperti. Un'azione che nessuno si è preso non va tra le azioni.
 - Decisioni, azioni e punti aperti non si contraddicono tra loro.
+- Nel report principale stanno sempre: le quote, le misure e gli altri dati di progetto concordati, le scadenze con l'anno, la data del prossimo incontro (anche se solo spostata).
 - Unisci i duplicati tra le parti e ordina per minuto. Se devi scegliere, tieni ciò che ha conseguenze su scopo, costi o tempi.
 - `partecipanti`: nome e, se emergono dalla conversazione, dalla rubrica o da ciò che si vede nel video, ruolo e azienda (altrimenti stringa vuota): solo quelli, al massimo 12 parole, senza spiegare da dove si ricavano e senza dire chi ha invitato, registrato o come compare nella finestra. Includi chi interviene nella conversazione anche se non visibile nella griglia.
 

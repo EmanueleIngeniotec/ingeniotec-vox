@@ -234,6 +234,9 @@ def run(prompt: str, *, schema: dict | None = None, system_prompt: str | None = 
             raise exc
     # vicino al limite una richiesta alla volta: tre insieme lo supererebbero prima di accorgersene
     with (_one_at_a_time if not allow_credits and near_limit() else nullcontext()):
+        exc = None if allow_credits else limit_reached()        # le richieste in coda prima di questa
+        if exc:
+            raise exc
         return _run(exe, prompt, schema, system_prompt, tools, add_dirs, cwd, model, effort, timeout)
 
 

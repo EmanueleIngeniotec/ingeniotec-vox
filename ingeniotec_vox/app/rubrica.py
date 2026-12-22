@@ -19,7 +19,7 @@ SIGLE = [("sigla", "Sigla"), ("significato", "Significato")]
 RIGHE_VUOTE = 8
 
 
-TITOLI = re.compile(r"(nome|cognome|persona|partecipante|azienda|societ[aà]|ditta|impresa|ruolo|qualifica|"
+TITOLI = re.compile(r"(nome|nominativo|cognome|persona|partecipante|azienda|societ[aà]|ditta|impresa|ruolo|qualifica|"
                     r"funzione|mansione|sigla|abbreviazione|significato|descrizione|mail|e-mail|telefono)\b", re.I)
 
 

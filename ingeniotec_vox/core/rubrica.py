@@ -160,19 +160,19 @@ def cautela(rep: dict, rub: dict, visti: list[str], trascrizione: str) -> list[s
     from difflib import SequenceMatcher
 
     shown = {t for v in visti for t in _tokens(v)}
-    said = set(re.findall(r"[^\W\d_]{3,}", " ".join(_tokens(trascrizione.replace("(", " ").replace("[", " ")
-                                                          .replace("/", " ").replace("|", " ").replace("@", " ")
-                                                          .replace("-", " ")))))
+    # un nome proprio Whisper lo scrive maiuscolo: «vedi», «verso», «rossi» in minuscolo non sono cognomi
+    said_any = {t for w in re.findall(r"\b[A-ZÀ-Ý][\wÀ-ÿ'’]+", trascrizione) for t in _tokens(w)}
+    said = {t for w in re.findall(r"(?<=[\wÀ-ÿ,;] )[A-ZÀ-Ý][\wÀ-ÿ'’]+", trascrizione) for t in _tokens(w)}
 
-    def seen(tok: str) -> bool:
-        return tok in shown or tok in said or any(
-            w[0] == tok[0] and SequenceMatcher(None, w, tok).ratio() >= 0.66 for w in said)
+    def seen(tok: str, last: bool) -> bool:
+        return tok in shown or tok in (said if last else said_any) or any(
+            w[0] == tok[0] and SequenceMatcher(None, w, tok).ratio() >= 0.8 for w in said)
     short = {}
     for p in rub["persone"]:
         full = _tokens(p["nome"])
         if len(full) < 2 or p["nome"] in visti:
             continue
-        first, last = seen(full[0]), seen(full[-1])
+        first, last = seen(full[0], False), seen(full[-1], True)
         if first != last:
             parts = p["nome"].split()
             short[p["nome"]] = (parts[0] if first else parts[-1], ruolo(p))
@@ -180,12 +180,13 @@ def cautela(rep: dict, rub: dict, visti: list[str], trascrizione: str) -> list[s
     def walk(x):
         if isinstance(x, str):
             for full, (part, _) in short.items():
-                x = x.replace(full, part)
+                x = re.sub(rf"(?<!\w){re.escape(full)}(?!\w)", part, x)
             return x
         if isinstance(x, list):
             return [walk(v) for v in x]
         return {k: walk(v) for k, v in x.items()} if isinstance(x, dict) else x
-    hit = [n for n in short if n in json.dumps(rep, ensure_ascii=False)]
+    whole = json.dumps(rep, ensure_ascii=False)
+    hit = [n for n in short if re.search(rf"(?<!\w){re.escape(n)}(?!\w)", whole)]
     if hit:
         for p in rep["partecipanti"]:
             if p["nome"] in short and p["ruolo"] == short[p["nome"]][1]:

@@ -149,7 +149,10 @@ def _decode_track(path: Path, track: int, limit: int | None, left: bool = False)
             if not held:
                 return
             lasted = sum(fr.samples / fr.sample_rate for _, fr in held[:-1])
-            real = abs((held[-1][0] - held[0][0]) - lasted) < 1.0
+            # dopo un blocco rovinato i tempi tornano indietro; se vanno solo avanti (anche con altre
+            # pause: alcuni programmi non scrivono nulla mentre si tace) il salto è vero
+            back = any(b[0] < a[0] - 1.0 for a, b in zip(held, held[1:]))
+            real = not back and held[-1][0] - held[0][0] >= lasted - 1.0
             for t, fr in held:
                 feed(fr, t if real or abs(t - fed) < JUMP else None)
         packets = c.demux(st)
@@ -275,9 +278,10 @@ def _speech_audio(path: str, _mtime: float, limit: int | None):
         db.append(active_level(lev))
         # chi registra può parlare per pochi secondi in un'ora: conta il quinto secondo più forte
         alive = float(np.sort(lev)[-min(5, len(lev))]) > SILENT
-        # dalla terza in poi si tengono solo le tracce con qualcosa in più (OBS ne registra fino a 6,
-        # spesso uguali: a 3 ore l'una riempirebbero la memoria)
-        if k >= 2 and alive and not all(_lacks(t, x) for t in tracks[:2] if len(t)):
+        # dalla terza in poi si scartano le copie (OBS ne registra fino a 6, spesso uguali: a 3 ore l'una
+        # riempirebbero la memoria)
+        # una traccia contenuta nella 1 ma diversa può essere il solo microfono: quella si tiene
+        if k >= 2 and alive and any(not _lacks(t, x) and not _lacks(x, t) for t in tracks if len(t)):
             alive = False
         if alive:
             live.append(k)
@@ -320,8 +324,11 @@ def _speech_audio(path: str, _mtime: float, limit: int | None):
     # traccia candidata a «solo microfono»: la 2, come da guida (o la 1 se il mix completo è la 2)
     mic_k = next((k for k in ([1] + [k for k in live if k != 1]) if k in other), None)
     mic = other.get(mic_k)
-    # per riconoscere chi registra valgono i volumi originali, non quelli alzati per la trascrizione
-    pair = (flat, tracks[mic_k]) if flat is not None and mic is not None else None
+    # per riconoscere chi registra valgono i volumi originali, non quelli alzati per la trascrizione; con
+    # tracce separate, o più di due, quale sia il microfono lo decide `diarize` (impronta, riquadri)
+    order = [mic_k, *(k for k in other if k != mic_k)] if mic is not None else []
+    raw = (flat if flat is not None else samples, {k: tracks[k] for k in order})
+    info["microfoni"] = [k + 1 for k in order]
 
     level = active_level(levels(samples))
     peak = float(np.percentile(np.abs(samples), 99.99)) if len(samples) else 0.0
@@ -340,7 +347,7 @@ def _speech_audio(path: str, _mtime: float, limit: int | None):
     info["voce_rumore_db"] = voice_to_noise(samples)
     info.update(livello_db=round(level, 1), guadagno_db=round(max(float(gain), 0.0), 1),
                 microfono=None if mic is None else mic_k + 1)
-    return samples, mic, info, pair
+    return samples, mic, info, raw
 
 
 def speech_audio(path: Path, max_seconds: float | None = None):
@@ -351,16 +358,17 @@ def speech_audio(path: Path, max_seconds: float | None = None):
     return _speech_audio(str(p.resolve()), p.stat().st_mtime, limit)[:3]
 
 
-def mic_pair(path: Path):
-    """(tutto l'audio, solo microfono) nel rapporto di volume originale, o None senza microfono."""
+def mic_pair(path: Path, track: int | None = None):
+    """(tutto l'audio, traccia candidata a «solo microfono») ai volumi originali, o None se non c'è.
+    `track`: numero della traccia (da 1) tra `info["microfoni"]`; senza, la più probabile."""
     import numpy as np
 
     p = Path(path)
-    samples, mic, _, pair = _speech_audio(str(p.resolve()), p.stat().st_mtime, None)
-    if mic is None:
+    mix, tracks = _speech_audio(str(p.resolve()), p.stat().st_mtime, None)[3]
+    if not tracks:
         return None
-    mix, mic = pair or (samples, mic)
-    return mix, np.pad(mic, (0, max(0, len(mix) - len(mic))))
+    mic = tracks[track - 1] if track else next(iter(tracks.values()))
+    return mix, np.pad(mic, (0, max(0, len(mix) - len(mic))))[:len(mix)]
 
 
 # ---------------------------------------------------------------- video
@@ -391,12 +399,41 @@ def key_interval(path: str) -> float:
     return last / max(keys, 1)
 
 
+@lru_cache(maxsize=4)
+def keys_decode(path: str) -> bool:
+    """I pacchetti chiave si decodificano da soli? Con «open GOP» o «intra refresh» quasi mai: servono tutti,
+    altrimenti il report uscirebbe senza schermate e senza nomi."""
+    import av
+
+    sent = got = 0
+    with open_media(Path(path)) as c:
+        st = video_stream(c)
+        if st is None:
+            return True
+        st.codec_context.skip_frame = "NONKEY"
+        try:
+            for packet in c.demux(st):
+                if packet.size and not packet.is_keyframe:
+                    continue
+                sent += bool(packet.size)
+                try:
+                    got += len(packet.decode())
+                except av.error.FFmpegError:
+                    pass
+                if sent >= 12:
+                    got += len(st.codec_context.decode(None))
+                    break
+        except av.error.FFmpegError:
+            pass
+    return sent < 4 or got >= sent / 2
+
+
 def key_frames(path: Path):
     """Fotogrammi da esaminare: (tempo, fotogramma). Di norma i fotogrammi chiave (veloce); se sono
     troppo radi, uno ogni `SPARSE_STEP` secondi. I pacchetti rovinati si saltano."""
     import av
 
-    sparse = key_interval(str(path)) > SPARSE_KEYS
+    sparse = key_interval(str(path)) > SPARSE_KEYS or not keys_decode(str(path))
     with open_media(path) as c:
         st = video_stream(c)
         if st is None:

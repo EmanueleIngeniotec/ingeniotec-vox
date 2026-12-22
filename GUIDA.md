@@ -47,7 +47,7 @@ Tempi indicativi (misurati su questo tipo di PC): una call di 1 ora e mezza circ
 ## Quanto fidarsi del report
 Vox prova a ricavare il massimo da qualsiasi registrazione, anche se non è fatta come dice questa guida: bassa risoluzione, volume basso, tracce audio impostate male, solo audio, file interrotto. Quello che non è sicuro lo dice:
 - nella prima tabella del report la riga **«Affidabilità»** è *Alta*, *Media* o *Bassa*, con il motivo. Se è bassa, controlla i punti importanti prima di mandare il report ad altri;
-- **«(da verificare)»** accanto a una frase: Vox ha riletto il report sulla trascrizione e non ha trovato una conferma chiara;
+- **«da verificare»** accanto a una frase: una parola si capisce male, oppure Vox ha riletto il report sulla trascrizione e non ha trovato una conferma chiara. La riga «Affidabilità» dice quante sono, nel report e nell'allegato;
 - **«un partecipante»** al posto di un nome: Vox non sa chi parlava e non tira a indovinare. Se lo sai tu, usa **Correggi nomi…**;
 - all'inizio dell'allegato, se ce ne sono, trovi i minuti che si capiscono male, da riascoltare se servono.
 
@@ -146,6 +146,7 @@ Nel `vox.log` del lavoro la riga «registrazione con 2 schermi affiancati» conf
 | Nomi sbagliati nel report di una call | **Correggi nomi…**: scegli il nome giusto per ogni voce, Vox rifà il report. |
 | Nel report quasi nessuna voce ha un nome; nel `vox.log` c'è «ATTENZIONE: quasi nessun riquadro di chi parla riconosciuto» | Nel video Vox non vede quale riquadro di Teams o Meet è evidenziato: finestra della riunione ridotta a icona, coperta o troppo piccola, oppure una vista senza riquadri. Per questa call usa **Correggi nomi…**; per le prossime vedi «Consigli» in «Registrare una call con OBS». |
 | Quello che hai detto tu è attribuito a un altro | La registrazione ha una sola traccia audio: imposta OBS come in «Registrare una call con OBS». Per le call già registrate usa **Correggi nomi…**. |
+| «Vox non può riscrivere un documento perché è aperto» | Chiudi il report in Word e premi **Riprendi**. |
 | Errore su Word o sul PDF | Chiudi le finestre di dialogo aperte in Word e premi **Riprendi**. |
 | «Spazio libero insufficiente» | Libera spazio o scegli un'altra cartella dei risultati. |
 | Avviso «È disponibile la versione …» | Prendi il nuovo `setup.exe` dalla cartella di rete aziendale dei programmi e installalo sopra: lavori e impostazioni restano. Il link «Novità» spiega cosa cambia. |

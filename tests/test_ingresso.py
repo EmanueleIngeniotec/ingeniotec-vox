@@ -109,6 +109,13 @@ def test_sei_tracce_uguali() -> None:
     assert info["traccia"] == 1 and not info["sommate"] and info["tracce"] == 6, info
 
 
+def test_microfono_sulla_terza_traccia() -> None:
+    _, _, info = ingresso.speech_audio(media("tre.mkv", [REMOTE + LOCAL, REMOTE, LOCAL, REMOTE + LOCAL]))
+    assert info["traccia"] == 1 and info["microfoni"] == [2, 3], ("la copia si scarta, il microfono no", info)
+    mix, mic = ingresso.mic_pair(TMP / "tre.mkv", 3)
+    assert active(mic, 11, 19) > 0.05 > active(mic, 21, 29) and len(mix) == len(mic)
+
+
 def test_chi_registra_parla_pochissimo() -> None:
     little = voice(3, [(12, 18)], 0.1)
     _, mic, info = ingresso.speech_audio(media("poco.mkv", [REMOTE + little, little]))
@@ -268,6 +275,40 @@ def test_pausa_vera_di_un_minuto() -> None:
             o.mux(pk)
     s, _, _ = ingresso.speech_audio(p)
     assert abs(len(s) / SR - SECS - 60) < 1 and active(s, 25, 75) < 1e-3 < active(s, 81, 89), len(s) / SR
+
+
+def test_registratore_che_non_scrive_i_silenzi() -> None:
+    """Pause senza pacchetti, una dopo l'altra: i tempi vanno solo avanti, i silenzi sono veri."""
+    import av
+    src = media("pause0.mkv", [REMOTE + LOCAL])
+    p = TMP / "pause.mkv"
+    with av.open(str(src)) as i, av.open(str(p), "w") as o:
+        s = o.add_stream_from_template(i.streams.audio[0])
+        for pk in i.demux(i.streams.audio[0]):
+            if pk.dts is None:
+                continue
+            t = float(pk.pts * pk.time_base)
+            pk.pts = pk.dts = pk.pts + int((0 if t < 10 else 20 + 6 * (int(t) // 5 - 2)) / pk.time_base)
+            pk.stream = s
+            o.mux(pk)
+    s, _, _ = ingresso.speech_audio(p)
+    assert abs(len(s) / SR - (SECS + 20 + 6 * 5)) < 1, len(s) / SR
+
+
+def test_fotogrammi_chiave_che_non_bastano() -> None:
+    """H.264 «open GOP»: decodificando solo le chiavi uscivano 3 fotogrammi su 60."""
+    import av
+    p = TMP / "opengop.mkv"
+    with av.open(str(p), "w") as c:
+        s = c.add_stream("libx264", rate=10, options={"x264-params": "open-gop=1:keyint=20:min-keyint=20:scenecut=0:bframes=3"})
+        s.width, s.height, s.pix_fmt = 320, 180, "yuv420p"
+        for i in range(600):
+            fr = av.VideoFrame.from_image(Image.new("RGB", (320, 180), ("navy", "white", "darkred")[i // 200]))
+            fr.pts, fr.time_base = i, Fraction(1, 10)
+            c.mux(s.encode(fr))
+        c.mux(s.encode())
+    assert len(list(ingresso.key_frames(p))) >= 60 / ingresso.SPARSE_STEP - 1
+    assert len(frames.candidates(p, TMP / "og")) == 3
 
 
 def test_registrazione_ancora_in_corso() -> None:

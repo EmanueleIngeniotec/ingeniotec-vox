@@ -13,6 +13,7 @@ Per ogni affermazione cerca nella trascrizione il punto da cui viene (il minuto 
 - **elenchi**: controlla ogni voce da sola, con ciò che le viene attribuito; una voce sbagliata basta per correggere;
 - **coerenza**: confronta decisioni, azioni e punti aperti tra loro e con la sintesi; se due affermazioni si contraddicono, correggi quella che la trascrizione smentisce;
 - **negazioni e condizioni**: «non», «solo se», «forse», «potremmo» non diventano fatti o impegni;
+- **glossario e presenze**: una definizione o una presenza solo dedotta non è un fatto; se si riferisce a un'altra cosa, correggila;
 - **titoli** (codici N): non devono dire più del loro contenuto; correggili solo se contengono un fatto sbagliato, e tienili brevi;
 - **decisione o ipotesi**: una proposta senza accordo non è una decisione; un'azione ha qualcuno che se la prende o che la riceve;
 - **chi**: la persona indicata è quella che lo dice, o quella a cui viene chiesto; con «Nome?» o «?» nella trascrizione il nome non è sicuro;

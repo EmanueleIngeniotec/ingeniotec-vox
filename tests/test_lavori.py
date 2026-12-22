@@ -117,7 +117,7 @@ def test_rifai_interrotto_da_un_file_aperto() -> None:
     try:
         job("b", redo="trascrizione")
         raise AssertionError("nessun errore")
-    except ingresso.RegistrazioneError as exc:
+    except pc.FileAperto as exc:
         assert "chiudilo" in str(exc)
     finally:
         held.close()
@@ -129,6 +129,32 @@ def test_rifai_interrotto_da_un_file_aperto() -> None:
 
 def aligned_or_missing(w: Path) -> bool:
     return not (w / "voci.json").exists() or aligned(w)
+
+
+def test_report_aperto_in_word() -> None:
+    """Si scopre subito, prima di rifare blocchi e report."""
+    w = job("i")
+    doc = next((w.parent).glob("*Report.docx"))
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.restype = wintypes.HANDLE
+    h = k.CreateFileW(str(doc), 0x80000000, 1, None, 3, 0x80, None)     # aperto come fa Word: altri solo in lettura
+    try:
+        job("i", redo="blocchi")
+        raise AssertionError("nessun errore")
+    except pc.FileAperto as exc:
+        assert "Report.docx" in str(exc) and CALLS == [], CALLS
+    finally:
+        k.CloseHandle(wintypes.HANDLE(h))
+    job("i", redo="blocchi")
+    assert CALLS == ["blocco", "report", "verifica"]
+
+
+def test_chi_registra_cambiato() -> None:
+    job("j", recorder="Persona R")
+    job("j", recorder="Persona S")
+    assert CALLS == ["nomi", "blocco", "report", "verifica"], CALLS
 
 
 def test_file_cresciuto_dopo_il_primo_giro() -> None:
@@ -191,7 +217,7 @@ def test_nel_log_niente_testo_del_report() -> None:
     log = (w / "vox.log").read_text("utf-8")
     assert "Si parla di quadri" not in log and "riservata" not in log
     assert "1 da verificare" in log
-    assert "un punto con «(da verificare)»" in log, "la riga «Affidabilità» lo dice"
+    assert "«da verificare»: 1 in questo report" in log, "la riga «Affidabilità» lo dice"
 
 
 def test_nessuno_parla() -> None:

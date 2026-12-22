@@ -88,20 +88,33 @@ def _italian(w: str) -> int | None:
     return None
 
 
+def codici(text: str) -> set[str]:
+    """Sigle con cifre («AB123», «ABCD 7», «G16»), senza spazi né trattini."""
+    return {re.sub(r"[\s_-]", "", m) for m in re.findall(r"(?<![a-z0-9])[a-z]{1,6}[ _-]?\d[\da-z]*", _plain(text))
+            if not re.match(r"(?:min|ore|alle|dal|del|al|il|da|di|e|o|a|i|le|la|per|con|tra|fra|su|in|n)[ ]", m)}
+
+
 def numeri(text: str) -> set[float]:
-    """Numeri detti o scritti, in cifre o in lettere (italiano e inglese), minuti h:mm:ss esclusi."""
-    t = re.sub(r"\b\d+:\d\d(?::\d\d)?\b|\bper cento\b", " ", _plain(text))
+    """Numeri detti o scritti, in cifre o in lettere (italiano e inglese), minuti h:mm:ss esclusi. Delle
+    date («3.5.2026») e delle ore («14:30») contano le parti; «0:25» è un minuto del video, non un'ora."""
+    t = re.sub(r"\b\d+:\d\d:\d\d\b|\bper cento\b", " ", _plain(text))
     out: set[float] = set()
 
     def digits(m):
         s = m.group(0)
+        if s.count(".") + s.count(",") > 1 and not re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", s):
+            out.update(float(x) for x in re.split(r"[.,]", s) if x)
+            return " # "
         if re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", s):       # migliaia: 48.000
             out.add(float(re.sub(r"[.,]", "", s)))
         else:
             out.add(float(s.replace(",", ".")))
         return " # "
-    t = re.sub(r"(?<![a-z0-9])\d+(?:[.,]\d+)*", lambda m: digits(m) if m.group(0).count(".") + m.group(0).count(",") <= 1
-               or re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", m.group(0)) else " # ", t)
+    for h, m in re.findall(r"\b(\d{1,2}):(\d\d)\b", t):
+        if int(h) >= 7:
+            out.update({float(h)} | ({float(m)} if int(m) else set()))
+    t = re.sub(r"\b\d{1,2}:\d\d\b", " ", t)
+    t = re.sub(r"(?<![a-z0-9])\d+(?:[.,]\d+)*", digits, t)
     words = re.findall(r"[a-z#]+", t)
     i = 0
     while i < len(words):
@@ -210,7 +223,8 @@ def applica(rep: dict, answer: dict, transcript: str, durata: float | None = Non
     resta, segnata «da verificare»."""
     rep = copy.deepcopy(rep)
     known = elenco(rep)
-    words = _norm(transcript)
+    transcript = re.sub(r"\[\d+:\d\d:\d\d\]", " ", transcript)      # i minuti di riga non sono numeri detti
+    words, spoken_codes = _norm(transcript), re.sub(r"[\s_-]", "", _plain(transcript))
     index: dict[str, list[int]] = {}
     for i, w in enumerate(words):
         index.setdefault(w, []).append(i)
@@ -231,7 +245,9 @@ def applica(rep: dict, answer: dict, transcript: str, durata: float | None = Non
         new = ch.get("testo", "").strip()
         quote = ch.get("citazione", "")
         if action == "correggere":
-            invented = numeri(new) - numeri(known[code]) - numeri(quote) - spoken
+            invented = (numeri(new) - numeri(known[code]) - spoken
+                        or {c for c in codici(new) - codici(known[code]) if c not in spoken_codes}
+                        or {c for c in codici(quote) if c not in spoken_codes})
             if not new or invented or not citata(quote, words, index):
                 action = "da_verificare"
         kind, rest = code[0], code[1:]
@@ -296,7 +312,10 @@ def _move(rep: dict, moves: list[tuple]) -> None:
         rep["interventi"][i]["contributi"][j] = None
         if who is None:
             continue
-        target = next((p for p in rep["interventi"] if stessa_persona(p["persona"], [who])), None)
+        target = next((p for p in rep["interventi"] if p["persona"] == who), None)
+        if target is None:
+            same = stessa_persona(who, [p["persona"] for p in rep["interventi"]])
+            target = next((p for p in rep["interventi"] if p["persona"] == same), None)
         if target is None:
             target = {"persona": who, "contributi": []}
             rep["interventi"].append(target)
@@ -306,6 +325,9 @@ def _move(rep: dict, moves: list[tuple]) -> None:
     rep["interventi"] = [p for p in rep["interventi"] if p["contributi"]]
 
 
-def da_verificare(rep: dict) -> int:
-    """Quante affermazioni del report finale portano il segno «(da verificare)»."""
-    return sum(DA_VERIFICARE.strip() in v for k, v in elenco(rep).items() if k[0] != "N")
+def da_verificare(rep: dict) -> tuple[int, int]:
+    """Quante affermazioni portano un dubbio dichiarato («da verificare» in qualsiasi forma): nel report
+    (le prime pagine) e nell'allegato."""
+    marked = [k for k, v in elenco(rep).items() if k[0] != "N" and "da verificare" in v.casefold()]
+    front = sum(k[0] in "OSDZPR" for k in marked)
+    return front, len(marked) - front
