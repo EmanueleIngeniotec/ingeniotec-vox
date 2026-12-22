@@ -31,6 +31,7 @@ from pathlib import Path
 
 from .ingresso import (SAMPLE_RATE, SPARSE_KEYS, key_frames, key_interval, keys_decode, mic_pair, open_media, picture,
                        speech_audio, time_origin, video_stream)
+from .partecipanti import presente
 
 MODEL_DIRNAME = "diarizzazione"
 EMBEDDING_MODEL = "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
@@ -370,6 +371,58 @@ def load_print(name: str):
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return None
+
+
+def forget_print(name: str) -> bool:
+    """Cancella l'impronta salvata di `name` (registrazioni di un altro elaborate per sbaglio come proprie)."""
+    import json
+
+    f = _prints_file()
+    try:
+        data = json.loads(f.read_text("utf-8"))
+        del data[name.strip().casefold()]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    f.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
+    return True
+
+
+def recorder_doubt(diar: dict, emb, recorder: str, shown: list[str], saved=None) -> str:
+    """Perché non è certo che la voce del microfono sia di `recorder` («» se è provato).
+
+    Il nome in «Chi registra» resta scritto nella finestra da una call all'altra, ma la registrazione può
+    averla fatta un collega: le sue parole uscirebbero con il nome sbagliato. Lo provano la voce, se Vox la
+    conosce già, oppure il nome visto tra i partecipanti."""
+    mic = diar.get("microfono", {})
+    vid = mic.get("chi_registra")
+    if not recorder.strip() or not vid:
+        return ""
+    vec = voice_print(diar, emb, vid)
+    if saved is not None and vec is not None:
+        if float(vec @ saved) >= PRINT_SURE:
+            return ""
+        return f"la voce di chi ha registrato non somiglia a quella di {recorder} nelle call precedenti"
+    if mic.get("da_impronta"):
+        return f"non è provato che abbia registrato {recorder}"
+    if not presente(recorder, shown):
+        return f"non è provato che abbia registrato {recorder}: il suo nome non si legge nella riunione"
+    return ""
+
+
+def same_name_elsewhere(diar: dict, emb, voci: dict, recorder: str) -> str:
+    """Un'altra voce, diversa da quella del microfono, ha preso il nome di `recorder` dal riquadro evidenziato."""
+    vid = diar.get("microfono", {}).get("chi_registra")
+    mine = voice_print(diar, emb, vid) if vid else None
+    if mine is None or not recorder.strip():
+        return ""
+    for v, info in voci.items():
+        if v == vid or info.get("modo") != "voce" or info["secondi"] < MIN_VOICE or info.get("stanza") \
+                or not presente(recorder, [info["nome"]]):
+            continue
+        other = voice_print(diar, emb, v)
+        if other is not None and float(other @ mine) < PRINT_SURE:
+            return f"non è provato che abbia registrato {recorder}: nel video il suo riquadro si accende su un'altra voce"
+    return ""
 
 
 def save_print(name: str, vec, seconds: float = 0.0, call: str = "") -> int:
@@ -793,8 +846,13 @@ def resolve_names(diar: dict, emb, evid: dict, answer: dict, n_seg: int, recorde
             info["stanza"] = True
         if v.get("chi_registra"):
             guess = cl.get("nome") if cl.get("certezza") in ("alta", "media") else ""
-            info.update(nome=recorder.strip() or guess or "", modo="microfono",
-                        incerta=bool(diar.get("microfono", {}).get("incerta")))
+            mic = diar.get("microfono", {})
+            who = recorder.strip()
+            if mic.get("dubbio") and guess and cl["certezza"] == "alta":
+                who = guess         # non è provato che abbia registrato `recorder`, e la voce sembra di un altro
+            info.update(nome=who or guess or "", modo="microfono",
+                        incerta=bool(mic.get("incerta") or mic.get("dubbio"))
+                        or (not who and cl.get("certezza") != "alta"))
             for k in idx:
                 piece_name[k] = info["nome"]
         elif names:

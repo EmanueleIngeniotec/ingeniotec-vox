@@ -160,6 +160,7 @@ class MainWindow(QMainWindow):
             act.triggered.connect(lambda _=False, k=key: self.set_theme(k))
             group.addAction(act)
         menu.addAction("Cartella dei risultati…", self.choose_out)
+        menu.addAction("Dimentica la voce di chi registra…", self.forget_voice)
         menu.addSeparator()
         menu.addAction("Guida", lambda: guida.apri(self))
         menu.addAction("Guida: come registrare con OBS", lambda: guida.apri(self, obs=True))
@@ -647,6 +648,44 @@ class MainWindow(QMainWindow):
                                "guida": self.guide.text() if exam and self.guide.text() else None}}
         return self.out_root() / name, rec
 
+    def _recorded_by_me(self, rec: dict) -> bool:
+        """Finché Vox non conosce la voce di chi usa il PC, chiede se la registrazione è sua: il nome in «Chi
+        registra» resta scritto, ma la call può averla registrata un collega. False: l'utente annulla."""
+        from ..core import diarize, ingresso
+        name = rec["opzioni"].get("chi_registra", "")
+        try:
+            with ingresso.open_media(Path(rec["video"])) as c:
+                tracks = len(c.streams.audio)
+        except (ingresso.RegistrazioneError, OSError):
+            return True         # il file lo giudica il lavoro
+        if not name or tracks < 2 or diarize.load_print(name) is not None:
+            return True
+        box = QMessageBox(self)
+        box.setWindowTitle("Chi ha registrato?")
+        box.setIcon(QMessageBox.Question)
+        box.setText(f"Questa call l'ha registrata {name}, dal suo PC?")
+        box.setInformativeText("Vox lo chiede finché non ha imparato la sua voce: serve a dare il nome giusto a chi "
+                               "parla al microfono. Se l'ha registrata un'altra persona, il nome di chi ha registrato "
+                               "si ricava dalla conversazione.")
+        yes = box.addButton("Sì", QMessageBox.AcceptRole)
+        other = box.addButton("No, un'altra persona", QMessageBox.DestructiveRole)
+        box.addButton("Annulla", QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is other:
+            rec["opzioni"]["chi_registra"] = ""
+        return box.clickedButton() in (yes, other)
+
+    def forget_voice(self) -> None:
+        from ..core import diarize
+        name = self.recorder.text().strip()
+        if not name or diarize.load_print(name) is None:
+            QMessageBox.information(self, "Dimentica la voce", "Vox non ha ancora imparato la voce di "
+                                    + (name or "chi registra (la riga «Chi registra» è vuota)") + ".")
+        elif QMessageBox.question(self, "Dimentica la voce", f"Cancellare la voce di {name} imparata da Vox? Serve se "
+                                  "hai elaborato come tua una call registrata da un altro. La imparerà di nuovo dalla "
+                                  "prossima call registrata con il microfono sulla traccia 2.") == QMessageBox.Yes:
+            diarize.forget_print(name)
+
     def start_new(self) -> None:
         if not self._validate():
             return
@@ -693,6 +732,10 @@ class MainWindow(QMainWindow):
                 fixed, rep = work / nomi.CORREZIONI, work / "report.json"       # nomi corretti e mai applicati
                 late = fixed.is_file() and rep.is_file() and fixed.stat().st_mtime > rep.stat().st_mtime
                 runner.write_record(d, richiesto="blocchi" if late else "")
+        before = ((old or {}).get("opzioni") or {}).get("chi_registra")
+        if rec["tipo"] == "call" and (not old or redo or before != rec["opzioni"]["chi_registra"]) \
+                and not self._recorded_by_me(rec):
+            return
         self.launch(d, rec, runner.job_args(rec, d, redo=redo))
 
     # ------------------------------------------------------------------ pagina di avanzamento

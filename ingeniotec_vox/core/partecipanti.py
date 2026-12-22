@@ -29,6 +29,27 @@ def simili(a: str, b: str) -> bool:
     return SequenceMatcher(None, x, y).ratio() >= 0.75
 
 
+def chiave(name: str) -> str:
+    """Stesso nome a meno di maiuscole, accenti e ordine («ROSSI Carlo» e «Carlo Rossi»)."""
+    return " ".join(sorted(_norm(name).split()))
+
+
+def presente(name: str, people: list[str]) -> bool:
+    """`name` è uno dei nomi letti nella riunione? Vale anche più corto, più lungo o troncato."""
+    want = _norm(name).split()
+    for p in people:
+        have = _norm(p).split()
+        if not want or not have:
+            continue
+        if set(want) <= set(have) or set(have) <= set(want):
+            return True
+        if _cut(p) and " ".join(want).startswith(" ".join(have)):
+            return True
+        if len(want) > 1 and len(have) > 1 and SequenceMatcher(None, " ".join(sorted(want)), " ".join(sorted(have))).ratio() >= 0.9:
+            return True
+    return False
+
+
 def pulita(people: list[dict]) -> list[dict]:
     """Senza le sole iniziali di chi ha la camera spenta («GB»): non sono un nome."""
     return [p for p in people if p["nome"].strip() and not re.fullmatch(r"[A-ZÀ-Ý]{1,3}", p["nome"].strip())]
@@ -39,12 +60,24 @@ def unisci(letture: list[list[dict]]) -> tuple[list[dict], list[str]]:
     dubbio il nome che nessuna seconda lettura conferma. Le letture vuote (a volte Claude descrive i riquadri
     ma lascia vuoto l'elenco) non contano."""
     letture = [x for x in map(pulita, letture) if x]
+    # due grafie viste insieme in una stessa lettura sono due persone («Marco Neri» e «Marco Verdi»)
+    apart = {frozenset((chiave(p["nome"]), chiave(q["nome"]))) for x in letture for p in x for q in x if p is not q}
     groups: list[list[tuple[int, dict]]] = []
+
+    def names(g) -> list[str]:
+        return [chiave(q["nome"]) for _, q in g]
     for k, people in enumerate(letture):
-        for p in people:
-            free = [g for g in groups if all(i != k for i, _ in g)]
-            home = next((g for g in free if any(_norm(q["nome"]) == _norm(p["nome"]) for _, q in g)), None) or \
-                next((g for g in free if any(simili(q["nome"], p["nome"]) for _, q in g)), None)
+        left = []
+        for p in people:            # prima i nomi identici …
+            free = [g for g in groups if chiave(p["nome"]) in names(g) and all(i != k for i, _ in g)]
+            if free:
+                max(free, key=lambda g: names(g).count(chiave(p["nome"]))).append((k, p))
+            else:
+                left.append(p)
+        for p in left:              # … poi quelli letti in modo un po' diverso
+            home = next((g for g in groups if all(i != k for i, _ in g)
+                         and any(simili(q["nome"], p["nome"]) for _, q in g)
+                         and not any(frozenset((n, chiave(p["nome"]))) in apart for n in names(g))), None)
             if home is None:
                 groups.append([(k, p)])
             else:
@@ -53,7 +86,7 @@ def unisci(letture: list[list[dict]]) -> tuple[list[dict], list[str]]:
     for g in groups:
         votes: dict[str, list[dict]] = {}
         for _, p in g:
-            votes.setdefault(" ".join(sorted(_norm(p["nome"]).split())), []).append(p)
+            votes.setdefault(chiave(p["nome"]), []).append(p)
         # a parità di voti la forma più completa («Carlo Rossi» invece di «Carlo» o «Rossi Ca…»)
         best = max(votes.values(), key=lambda v: (len(v), not _cut(v[0]["nome"]), len(_norm(v[0]["nome"]).split())))
         note = max((p.get("note", "") for p in best), key=len)

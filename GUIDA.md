@@ -96,6 +96,8 @@ Conviene registrare **solo la finestra della riunione**, non tutto lo schermo: p
 
 ### 4. In Vox
 1. Nella riga **Chi registra** scrivi il tuo nome come appare in Teams (resta salvato).
+2. Le prime volte Vox chiede se la call l'hai registrata tu: rispondi **No, un'altra persona** se il file te l'ha dato un collega, altrimenti le sue parole uscirebbero con il tuo nome. Quando ha imparato la tua voce non lo chiede più.
+3. Se per sbaglio hai elaborato come tua una registrazione di un altro: **Impostazioni → Dimentica la voce di chi registra…**
 
 ### 5. A ogni call: registrare, con 10 secondi di controllo
 Entra nella riunione e in OBS premi **Avvia la registrazione** (Start Recording); alla fine premi **Termina la registrazione** (Stop Recording). Il file si trova con **Archivio → Mostra le registrazioni** (File → Show Recordings): è quello da trascinare in Vox.

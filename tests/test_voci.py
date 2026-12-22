@@ -68,10 +68,58 @@ def test_nomi_letti_piu_volte() -> None:
     assert len(out) == 1 and not doubt, out
     out, _ = pa.unisci([r("Marco Neri", "Marco Verdi"), r("Marco Neri", "Marco Verdi")])
     assert len(out) == 2, "due persone con lo stesso nome restano due"
+    n, v = "Marco Neri", "Marco Verdi"
+    for order in ((r(n), r(v, n), r(n, v), r(v, n)), (r(v), r(n, v), r(v, n), r(n, v))):
+        out, _ = pa.unisci(list(order))
+        assert sorted(p["nome"] for p in out) == [n, v], "letti in ordine diverso: nessuno sparisce"
     out, doubt = pa.unisci([r("GB", "Anna Verdi", "Marco Neri"), [], r("Anna Verdi")])
     assert [p["nome"] for p in out] == ["Anna Verdi", "Marco Neri"] and doubt == ["Marco Neri"], (out, doubt)
     out, doubt = pa.unisci([[], r("Anna Verdi"), r("Anna Verdi")])
     assert [p["nome"] for p in out] == ["Anna Verdi"] and not doubt
+
+
+def recorded(saved=None, shown=("Persona A", "Persona B"), other="Persona B", recorder="Persona A", **mic):
+    """Due voci: V1 dal microfono (impronta sull'asse 0), V2 con il nome `other` dai riquadri (asse 1)."""
+    pezzi = [[k * 8.0, k * 8.0 + 7, "V2" if k % 2 else "V1", k] for k in range(8)]
+    emb = np.zeros((8, 3), np.float32)
+    emb[::2, 0] = emb[1::2, 1] = 1
+    diar = {"voci": [{"id": "V1", "secondi": 90, "microfono": True, "chi_registra": True}, {"id": "V2", "secondi": 60}],
+            "pezzi": pezzi, "segmenti": [{"voce": p[2]} for p in pezzi], "microfono": {"chi_registra": "V1", "usata": True, **mic}}
+    evid = {"V2": {"campioni": [{"t": p[0] + 1.5} for p in pezzi if p[2] == "V2"]}}
+    ans = {"voci": [{"voce": "V2", "nome": other, "certezza": "alta", "campioni": [{"n": i, "nome": other} for i in range(1, 5)]}]}
+    diar["microfono"]["dubbio"] = diarize.recorder_doubt(diar, emb, recorder, list(shown), saved)
+    r = diarize.resolve_names(diar, emb, evid, ans, 8, recorder=recorder)
+    diar["microfono"]["dubbio"] = diar["microfono"]["dubbio"] or diarize.same_name_elsewhere(diar, emb, r["voci"], recorder)
+    return diar["microfono"]["dubbio"], diarize.resolve_names(diar, emb, evid, ans, 8, recorder=recorder)
+
+
+def test_registrazione_di_un_collega() -> None:
+    """Il nome in «Chi registra» resta scritto: vale solo se la voce è la sua o se lui è in riunione."""
+    mine, stranger = np.array([1, 0, 0], np.float32), np.array([0, 0, 1], np.float32)
+    why, r = recorded()
+    assert not why and not any(r["incerti"]), "primo uso, il nome si legge nella riunione"
+    assert not recorded(saved=mine, shown=())[0], "voce già nota: basta quella"
+    for kw in ({"shown": ("Persona B",)}, {"shown": ()}, {"saved": stranger}, {"other": "Persona A"},
+               {"da_impronta": 0.9, "usata": False}):
+        why, r = recorded(**kw)
+        assert why and r["voci"]["V1"]["incerta"] and r["incerti"][0], (kw, r)
+    a = affidabilita.valuta({}, {"segments": [seg("a", persona="A")], "duration": 5}, 1.0, chi_registra="non è provato")
+    assert a["livello"] == "Media" and "Correggi nomi" in affidabilita.testo(a)
+
+
+def test_nome_presente() -> None:
+    from ingeniotec_vox.core.partecipanti import presente
+    for name, people in (("Carlo Rossi", ["ROSSI Carlo"]), ("Carlo", ["Carlo Rossi"]), ("Carlo Rossi", ["Carlo"]),
+                         ("Carlo Rossi", ["Carlo Ros…"]), ("Niccolò Neri", ["Nicolo Neri"])):
+        assert presente(name, people), (name, people)
+    for name, people in (("Carlo Rossi", ["Paolo Rossi", "Anna Verdi"]), ("Carlo Rossi", []), ("", ["Anna"])):
+        assert not presente(name, people), (name, people)
+
+
+def test_microfono_muto_o_mescolato() -> None:
+    from ingeniotec_vox.pipeline_call import not_separate
+    assert not_separate({"tracce": 1, "usata": False}) and not_separate({"tracce": 2, "usata": False, "motivo": "copia"})
+    assert not not_separate({"tracce": 2, "usata": True}) and not not_separate({"tracce": 2, "usata": False})
 
 
 def test_riquadro_quasi_mai_acceso() -> None:
@@ -335,7 +383,7 @@ def test_affidabilita() -> None:
     a = affidabilita.valuta({"avvisi": [ingresso.NO_VIDEO]}, {"segments": none, "duration": 100}, 0.0)
     assert a["livello"] == "Bassa" and len(a["motivi"]) == 3, a
     assert affidabilita.valuta({}, {"segments": [], "duration": 0}, None)["livello"] == "Media"
-    a = affidabilita.valuta({}, {"segments": good, "duration": 100}, 1.0, chi_registra_ignoto=True)
+    a = affidabilita.valuta({}, {"segments": good, "duration": 100}, 1.0, non_separata="una sola traccia audio")
     assert a["livello"] == "Media" and "una sola traccia" in affidabilita.testo(a)
     old = [{k: v for k, v in s.items() if k != "logprob"} for s in good]
     a = affidabilita.valuta({}, {"segments": old, "duration": 100}, 1.0)

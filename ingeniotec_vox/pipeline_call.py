@@ -149,7 +149,9 @@ def voice_list(diar: dict, evid: dict, segments: list[dict], recorder: str = "")
             sheet = ("**voce di chi registra** (dal microfono locale, nessun campione"
                      + (f"; chi registra è {recorder}" if recorder else "")
                      + ("; scelta incerta tra le voci del microfono"
-                        if diar.get("microfono", {}).get("incerta") else "") + ")")
+                        if diar.get("microfono", {}).get("incerta") else "")
+                     + (f"; ma {diar['microfono']['dubbio']}: se dalle frasi è chiaramente un altro, dai il suo nome"
+                        if diar.get("microfono", {}).get("dubbio") else "") + ")")
         elif v.get("microfono"):
             sheet = ("**persona nella stanza di chi registra** (dal suo microfono, non è chi registra; "
                      "nessun campione)")
@@ -172,12 +174,18 @@ def voice_list(diar: dict, evid: dict, segments: list[dict], recorder: str = "")
                           for s in sorted(longest, key=lambda s: s["start"]))
         lines.append(f"- {v['id']}: {v['secondi'] / 60:.1f} min di parlato, {sheet}. Frasi: {frasi}")
     mic = diar.get("microfono", {})
-    if lines and not mic.get("usata") and not mic.get("chi_registra"):
-        lines.append(f"\n**Attenzione**: la registrazione ha una sola traccia audio, quindi la voce di chi registra"
+    if lines and not_separate(mic):
+        lines.append(f"\n**Attenzione**: nella registrazione la voce di chi registra"
                      f"{f' ({recorder})' if recorder else ''} non è separata e in Teams il suo riquadro non si evidenzia "
                      "mai: nei campioni può comparire evidenziato chi aveva parlato prima. Se dalle frasi una voce è "
                      "chiaramente sua, dalle il suo nome; se frasi e riquadri non concordano, certezza bassa.")
     return "\n".join(lines) or "(nessuna voce)"
+
+
+def not_separate(mic: dict) -> bool:
+    """La voce di chi registra è mescolata a quella degli altri: una sola traccia, o la seconda è una copia.
+    Con due tracce vere e il microfono in silenzio, invece, chi registra non ha parlato."""
+    return not mic.get("chi_registra") and not mic.get("usata") and (mic.get("tracce", 1) < 2 or bool(mic.get("motivo")))
 
 
 def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict, context: str,
@@ -212,15 +220,6 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
             job.log(f"  {len(tr['segments'])} frasi divise in {len(split)} ai cambi di voce")
         tr["segments"] = split
         job.save("trascrizione.json", tr)
-        mic = res["microfono"]
-        if recorder and mic.get("usata") and mic.get("chi_registra") and not mic.get("incerta"):
-            secs = next((v["secondi"] for v in res["voci"] if v["id"] == mic["chi_registra"]), 0.0)
-            vec = diarize.voice_print(res, emb, mic["chi_registra"])
-            if secs < diarize.PRINT_SECONDS:
-                mic["impronta_non_aggiornata"] = (f"solo {secs:.0f} s di voce "
-                                                  f"(servono {diarize.PRINT_SECONDS:.0f} s)")
-            elif vec is not None:
-                mic["impronta_aggiornata"] = diarize.save_print(recorder, vec, secs, call_id(video))
         return res
 
     voci = job.step("voci.json", "Separazione delle voci", do_voci)
@@ -237,10 +236,6 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
                                               if mic.get("incerta") else ""))
         if mic.get("motivo_traccia"):
             job.log(f"  {mic['motivo_traccia']}")
-        if mic.get("impronta_aggiornata"):
-            job.log(f"  impronta di {recorder} aggiornata ({mic['impronta_aggiornata']} call)")
-        elif mic.get("impronta_non_aggiornata"):
-            job.log(f"  impronta di {recorder} non aggiornata: {mic['impronta_non_aggiornata']}")
     elif mic.get("motivo"):
         job.log(f"  traccia del microfono: {mic['motivo']}")
     elif mic.get("da_impronta"):
@@ -262,17 +257,40 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
                     lambda: diarize.evidence(video, voci, riq, job.path("voci_fogli")))
 
     def do_nomi():
+        p = job.path("voci_impronte.npy")
+        emb = np.load(p) if p.is_file() else np.zeros((0, 1), np.float32)
+        shown = [x["nome"] for x in part["partecipanti"]]
+        saved = diarize.load_print(recorder) if recorder else None
+        mic = voci.setdefault("microfono", {})
+        mic["dubbio"] = diarize.recorder_doubt(voci, emb, recorder, shown, saved)
         answer = ask(job, prof, "nomi", "nomi", {
             "contesto": context, "partecipanti": names, "video": part["descrizione_video"],
             "voci": voice_list(voci, evid, tr["segments"], recorder), "fotogrammi": frame_list,
             "rubrica": rub.testo(book or rub.VUOTA)},
             tools=["Read"])
-        p = job.path("voci_impronte.npy")
-        emb = np.load(p) if p.is_file() else np.zeros((0, 1), np.float32)
-        res = diarize.resolve_names(voci, emb, evid, answer, len(tr["segments"]), recorder, scan=riq)
-        return {**res, "risposta": answer}
+
+        def resolve():
+            return diarize.resolve_names(voci, emb, evid, answer, len(tr["segments"]), recorder, scan=riq)
+        res = resolve()
+        if saved is None and not mic["dubbio"]:
+            mic["dubbio"] = diarize.same_name_elsewhere(voci, emb, res["voci"], recorder)
+            res = resolve() if mic["dubbio"] else res
+        # la voce si impara solo quando è provato che è la sua
+        note = ""
+        if recorder and mic.get("usata") and mic.get("chi_registra") and not mic.get("incerta") and not mic["dubbio"]:
+            secs = next((v["secondi"] for v in voci["voci"] if v["id"] == mic["chi_registra"]), 0.0)
+            vec = diarize.voice_print(voci, emb, mic["chi_registra"])
+            if secs < diarize.PRINT_SECONDS:
+                note = f"non aggiornata: solo {secs:.0f} s di voce (servono {diarize.PRINT_SECONDS:.0f} s)"
+            elif vec is not None:
+                note = f"aggiornata ({diarize.save_print(recorder, vec, secs, call_id(video))} call)"
+        return {**res, "risposta": answer, "dubbio_chi_registra": mic["dubbio"], "impronta": note}
 
     nomi = job.step("nomi.json", "Nomi delle voci", do_nomi)
+    if nomi.get("impronta"):
+        job.log(f"  impronta di {recorder} {nomi['impronta']}")
+    if nomi.get("dubbio_chi_registra"):
+        job.log(f"  chi registra INCERTO: {nomi['dubbio_chi_registra']}")
     for vid, info in nomi["voci"].items():
         if info["secondi"] >= diarize.MIN_VOICE or info.get("stanza"):
             acc = f", campioni concordi {info['accordo']:.0%}" if "accordo" in info else ""
@@ -539,6 +557,8 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
     names = ", ".join(people) or "non rilevati"
     # con ciò che si è visto nei riquadri (logo, sfondo): da lì può venire l'azienda
     notes = {rub.completo(p["nome"], book, labels): p["note"] for p in part["partecipanti"] if p["note"].strip()}
+    if recorder and not partecipanti.presente(recorder, shown):
+        notes[recorder] = "non si legge; è il nome scritto in «Chi registra», la sua presenza non è confermata"
     names_notes = "; ".join(n + (f" [nel video: {notes[n]}]" if n in notes else "") for n in people) or names
     book_text = rub.testo(book)
     context = (f"registrazione «{video.name}» del {meta['data']}" + (f" ore {meta['ora']}" if meta["ora"] else "")
@@ -594,16 +614,23 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
             known.add(p["nome"])
 
     # 6b. ogni affermazione riletta sulla trascrizione
-    alone = False
-    if job.has("voci.json"):
-        mic = job.load("voci.json").get("microfono", {})
-        alone = not mic.get("chi_registra") and "meet" not in meta["piattaforma"].lower() and bool(fr) \
-            and not job.has(CORREZIONI)
+    alone = ""
+    who_doubt = ""
+    if job.has("voci.json") and job.has("nomi.json"):
+        mic, found = job.load("voci.json").get("microfono", {}), job.load("nomi.json")
+        if "meet" not in meta["piattaforma"].lower() and fr and not job.has(CORREZIONI):
+            if not_separate(mic):
+                alone = "una sola traccia audio" if mic.get("tracce", 1) < 2 else "la traccia 2 non è il solo microfono"
+            elif not mic.get("chi_registra") and any(v.get("riquadro_raro") for v in found["voci"].values()):
+                # traccia del microfono muta, ma c'è una voce mentre la quale non si accende nessun riquadro
+                alone = "la traccia del microfono è vuota"
+        if mic.get("chi_registra") not in fixed.get("voci", {}):
+            who_doubt = found.get("dubbio_chi_registra", "")
     # nomi letti in modo diverso dalle varie letture, se non li conferma la rubrica o una correzione a mano
-    doubt = [rub.completo(n, book, labels) for n in part.get("dubbi", [])]
-    doubt = [n for n in doubt if n not in known and n not in manual and n != recorder
-             and any(p["nome"] == n for p in rep["partecipanti"])]
-    affid = affidabilita.valuta(entry, tr, copertura, chi_registra_ignoto=alone, nomi_dubbi=doubt)
+    keys = {partecipanti.chiave(x) for n in part.get("dubbi", []) for x in (n, rub.completo(n, book, labels))}
+    sure = {partecipanti.chiave(n) for n in (*known, *manual, recorder)}
+    doubt = [p["nome"] for p in rep["partecipanti"] if partecipanti.chiave(p["nome"]) in keys - sure]
+    affid = affidabilita.valuta(entry, tr, copertura, non_separata=alone, nomi_dubbi=doubt, chi_registra=who_doubt)
     rep = check_report(job, prof, rep, tr, context, names_notes, book, affid, known)
     job.log(f"  affidabilità {affidabilita.testo(affid)}")
     job.record(affidabilita=affid)
@@ -666,7 +693,8 @@ def read_people(job: Job, prof: Profile, frame_list: str) -> dict:
         reads.append(read(len(reads) + 1))
         people, doubt = partecipanti.unisci([r["partecipanti"] for r in reads])
     if doubt:
-        job.log(f"  {len(doubt)} nomi letti con poca sicurezza")
+        empty = sum(not r["partecipanti"] for r in reads)
+        job.log(f"  {len(doubt)} nomi letti con poca sicurezza" + (f" ({empty} letture vuote su {len(reads)})" if empty else ""))
     base = max(reads, key=lambda r: len(r["partecipanti"]))
     return {**base, "partecipanti": people, "dubbi": doubt}
 

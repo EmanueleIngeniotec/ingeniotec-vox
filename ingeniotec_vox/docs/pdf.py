@@ -37,6 +37,8 @@ def export(docx_paths: list[Path], layout: bool = False, log=print,
             # percorso assoluto: Word risolve quelli relativi rispetto alla propria cartella
             dst = (Path(pdf_dir).resolve() / src.name if pdf_dir else src).with_suffix(".pdf")
             doc = word.Documents.Open(str(src), ReadOnly=not layout, AddToRecentFiles=False)
+            if doc is None:
+                raise PdfError(f"Word non riesce ad aprire «{src.name}» per creare il PDF.")
             try:
                 doc.Fields.Update()
                 if layout:

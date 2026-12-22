@@ -18,6 +18,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QPA_FONTDIR", "C:/Windows/Fonts")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import numpy as np  # noqa: E402
 from PySide6.QtCore import QSettings, QTimer  # noqa: E402
 from PySide6.QtGui import QFont  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
@@ -214,6 +215,41 @@ def test_gia_elaborata_solo_se_e_lo_stesso_file() -> None:
     assert started[-1][0] != "Call_vecchia"
     w.rb_call.setChecked(True)
     shutil.rmtree(old.parent)
+
+
+def test_chiede_chi_ha_registrato() -> None:
+    """Due tracce e voce non ancora nota: il nome scritto in «Chi registra» può non essere di chi ha registrato."""
+    import av
+    v = TMP / "due_tracce.mkv"
+    with av.open(str(v), "w") as c:
+        ss = [c.add_stream("pcm_s16le", rate=16000) for _ in range(2)]
+        for s in ss:
+            s.layout = "mono"
+        for s in ss:
+            f = av.AudioFrame.from_ndarray(np.zeros((1, 16000), np.int16), format="s16", layout="mono")
+            f.sample_rate, f.pts = 16000, 0
+            c.mux(s.encode(f))
+            c.mux(s.encode())
+    w = main_window()
+    w.env_ok = True
+    w.rb_call.setChecked(True)
+    w.video.setText(str(v))
+    w.recorder.setText("Persona Nuova")
+    started = []
+    w.launch = lambda d, r, a: started.append(r["opzioni"]["chi_registra"])
+    for button, want in (("Sì", ["Persona Nuova"]), ("No, un'altra persona", [""]), ("Annulla", [])):
+        started.clear()
+        answer(button)
+        w.start_new()
+        assert started == want, (button, started)
+    from ingeniotec_vox.core import diarize
+    diarize.save_print("Persona Nuova", [1.0, 0.0], 90)
+    started.clear()
+    w.start_new()
+    assert started == ["Persona Nuova"], "voce già nota: non si chiede più"
+    answer("Sì")
+    w.forget_voice()
+    assert diarize.load_print("Persona Nuova") is None
 
 
 def test_incolla_celle_difficili() -> None:
