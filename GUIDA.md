@@ -1,6 +1,6 @@
 # Ingeniotec Vox – Guida per chi lo usa
 
-Vox prende una registrazione video (una call di Teams o Google Meet, o una lezione online) e prepara i documenti in Word e PDF: il **report della call** oppure le **dispense della lezione**. Il video resta sul tuo PC; a Claude va solo il testo trascritto e qualche immagine.
+Vox prende una registrazione video o anche solo audio (una call di Teams o Google Meet, o una lezione online) e prepara i documenti in Word e PDF: il **report della call** oppure le **dispense della lezione**. Il video resta sul tuo PC; a Claude va solo il testo trascritto e qualche immagine.
 
 ## Cosa serve
 | | |
@@ -28,17 +28,34 @@ Trovi **Vox** sul desktop e nel menu Start.
 ## Primo avvio
 Vox controlla il PC (riquadro «Controllo del PC»):
 - ✔ verde: tutto a posto;
-- ✖ rosso: manca qualcosa, il messaggio dice cosa. Per Claude c'è il pulsante **«Installa e collega Claude»**; dopo aver sistemato, premi **«Ricontrolla»**.
+- ✖ rosso: manca qualcosa, il messaggio dice cosa. Per Claude c'è il pulsante **«Installa e collega Claude»**; dopo aver sistemato, premi **«Ricontrolla»**;
+- avviso «Claude va aggiornato»: premi **«Aggiorna Claude»** e segui la finestra blu (un paio di minuti). Puoi lavorare anche prima, ma i report possono essere meno precisi.
+
+La prima volta Vox ti propone di leggere come impostare OBS. Questa guida si riapre sempre da **Impostazioni → Guida**.
 
 Poi:
 1. Scegli **Report di call** o **Dispense**.
-2. Trascina il video nella finestra (o premi «Scegli…»).
+2. Trascina la registrazione nella finestra (o premi «Scegli…»).
 3. Premi **Avvia**. Puoi usare il PC nel frattempo; il PC non va in sospensione finché il lavoro è in corso.
 4. Alla fine: **Apri il report** / **Apri la dispensa**, oppure **Apri cartella**.
 
 I risultati vanno in `Documenti\Ingeniotec Vox\` (si cambia da **Impostazioni → Cartella dei risultati**).
 
 Tempi indicativi (misurati su questo tipo di PC): una call di 1 ora e mezza circa 20 minuti, una lezione di 3 ore e mezza circa 45–60 minuti.
+
+## Quanto fidarsi del report
+Vox prova a ricavare il massimo da qualsiasi registrazione, anche se non è fatta come dice questa guida: bassa risoluzione, volume basso, tracce audio impostate male, solo audio, file interrotto. Quello che non è sicuro lo dice:
+- nella prima tabella del report la riga **«Affidabilità»** è *Alta*, *Media* o *Bassa*, con il motivo. Se è bassa, controlla i punti importanti prima di mandare il report ad altri;
+- **«(da verificare)»** accanto a una frase: Vox ha riletto il report sulla trascrizione e non ha trovato una conferma chiara;
+- **«un partecipante»** al posto di un nome: Vox non sa chi parlava e non tira a indovinare. Se lo sai tu, usa **Correggi nomi…**;
+- all'inizio dell'allegato trovi i minuti che si capiscono male, da riascoltare se servono.
+
+Una parola che nella registrazione non si sente non si recupera: per le prossime call conviene impostare OBS come sotto.
+
+## Rubrica del progetto (facoltativa)
+Serve a scrivere giusti nomi, aziende e sigle. Nella schermata iniziale, riga **Rubrica**, premi **Nuova…**: dai un nome (per esempio quello del progetto), scrivi le persone o incollale da Excel (quattro colonne: *nome in Teams o Meet, nome completo, azienda, ruolo*) e, nella seconda scheda, le sigle con il significato. Compila solo ciò che sai. Poi scegli la rubrica prima di premere **Avvia**.
+- Se in call c'è «Marco» e in rubrica ci sono due Marco, Vox lascia «Marco»: non sceglie a caso.
+- La rubrica resta sul tuo PC. Durante il lavoro il suo contenuto va a Claude insieme alla trascrizione.
 
 ## Registrare una call con OBS (perché la tua voce abbia il tuo nome)
 Vox dà un nome alle voci guardando quale riquadro di Teams o Meet è evidenziato mentre una persona parla. Il **tuo** riquadro però non si riconosce (è piccolo, spesso con le sole iniziali): se la registrazione ha una sola traccia audio, la tua voce finisce sotto il nome di un altro. Per evitarlo OBS registra il tuo microfono anche su una **seconda traccia audio**, e Vox riconosce la tua voce da lì.
@@ -50,47 +67,61 @@ Come sono fatte le due tracce:
 | 1 | tutto: audio del desktop (gli altri in call) + il tuo microfono | trascrizione e voci degli altri |
 | 2 | solo il tuo microfono | riconoscere quando parli tu (o chi è nella tua stanza) |
 
-Si imposta una volta sola; i passi sono per OBS 30 o successivo, in italiano (tra parentesi le voci in inglese).
+Si imposta una volta sola; i nomi dei comandi sono quelli di OBS 33 in italiano (tra parentesi in inglese); in altre versioni possono cambiare di poco.
 
 ### 1. Cosa registrare
-1. Nel riquadro **Fonti** premi **+** → **Cattura finestra** (Window Capture) e scegli la finestra della riunione di Teams; oppure **Cattura schermo** (Display Capture) se Teams sta su un monitor dedicato.
-2. Nel **Mixer audio** devono comparire **Audio del desktop** (Desktop Audio) e **Mic/Aux**. Se mancano: **Impostazioni → Audio** e scegli il dispositivo in **Audio del desktop** (le cuffie o le casse da cui senti la call) e in **Microfono/Audio ausiliario** (il microfono che usi in Teams).
+Conviene registrare **solo la finestra della riunione**, non tutto lo schermo: posta, notifiche e altre finestre restano fuori dal video.
+1. Entra nella riunione (va bene anche una riunione di prova da solo), così la sua finestra esiste.
+2. Nel riquadro **Fonti** premi **+** → **Cattura la finestra** (Window Capture), dalle un nome e conferma. Poi imposta:
+   - **Finestra** (Window): quella della riunione. Teams ha due finestre, quella principale con le chat e quella della riunione: serve la seconda, che porta il titolo della riunione. Per Google Meet scegli la finestra del browser;
+   - **Metodo di acquisizione** (Capture Method): **Moderna (WGC)**;
+   - **Tipo di ricerca della finestra** (Window Match Priority): la voce che finisce con «**…altrimenti cercare una finestra dello stesso eseguibile**», così OBS ritrova Teams anche nella riunione dopo.
+3. Se nell'anteprima la finestra non riempie l'immagine: tasto destro sulla fonte → **Trasforma → Adatta allo schermo** (Transform → Fit to screen). Un po' di nero intorno non dà problemi.
+4. Se la finestra non si riesce a catturare, usa **Cattura schermo** (Display Capture) del monitor in cui tieni la riunione.
+5. Nel **Mixer audio** devono comparire **Audio del desktop** (Desktop Audio) e **Microfono/disp. ausiliario** (Mic/Aux). Se mancano: **Impostazioni → Audio** e scegli il dispositivo in **Audio del desktop** (le cuffie o le casse da cui senti la call) e in **Microfono/Audio ausiliario** (il microfono che usi in Teams).
 
 ### 2. Due tracce nel file
-1. **File → Impostazioni → Uscita** (Settings → Output), **Modalità di uscita: Semplice** (Simple).
-2. Nella sezione **Registrazione**, in **Qualità della registrazione** scegli una voce diversa da «Uguale alla diretta» (Same as stream), per esempio **Alta qualità, file di medie dimensioni**: solo così compaiono le caselle **Tracce audio** (Audio Track).
-3. Spunta le **Tracce audio 1 e 2**.
-4. **Formato di registrazione**: **mkv** oppure **MP4 ibrido** (Hybrid MP4); se OBS o il PC si bloccano, il file resta leggibile. Vox li legge entrambi. **OK**.
+1. **Archivio → Impostazioni → Uscita** (Settings → Output), **Modalità di uscita: Semplice** (Simple).
+2. Nella sezione **Registrazione**, in **Qualità della registrazione** scegli una voce diversa da «La stessa della diretta» (Same as stream), per esempio **Alta qualità, dimensioni dei file medie**: solo così compaiono le caselle **Traccia audio** (Audio Track).
+3. In **Traccia audio** spunta **1** e **2**.
+4. **Formato di registrazione**: **Video Matroska (.mkv)** oppure **MP4 ibrido (.mp4)**; se OBS o il PC si bloccano, il file resta leggibile. Vox li legge entrambi. **OK**.
 
 ### 3. Cosa va su ogni traccia
 1. Nel **Mixer audio** premi i tre puntini (⋮) o l'ingranaggio → **Proprietà audio avanzate** (Advanced Audio Properties).
-2. Nella colonna **Tracce** (Tracks): **Audio del desktop** solo **1**; **Mic/Aux** **1** e **2**; ogni altra fonte con audio (per esempio la cattura finestra) solo **1**.
+2. Nella colonna **Tracce** (Tracks): **Audio del desktop** solo **1**; **Microfono/disp. ausiliario** (Mic/Aux) **1** e **2**; ogni altra fonte con audio (per esempio la cattura finestra) solo **1**.
 3. Chiudi. Di base OBS mette ogni fonte su tutte le tracce: se lasci così, la traccia 2 contiene tutta la call e Vox la ignora.
 
 ### 4. In Vox
 1. Nella riga **Chi registra** scrivi il tuo nome come appare in Teams (resta salvato).
 
-### 5. Controllo dopo la prima registrazione
+### 5. A ogni call: 10 secondi di controllo
+Appena entri nella riunione e avvii la registrazione, guarda l'anteprima di OBS:
+- **si vede la riunione**, con i riquadri delle persone? Se si vedono le chat di Teams, un'altra finestra o tutto nero: doppio clic sulla fonte e in **Finestra** scegli quella della riunione;
+- nel **Mixer audio** le due barre si muovono, una quando parlano gli altri e una quando parli tu?
+
+La finestra della riunione può stare dietro ad altre, ma **non va ridotta a icona**.
+
+### 6. Controllo dopo la prima registrazione
 1. Registra un minuto di prova in cui parli tu e parla qualcun altro (anche un video sul PC).
 2. Apri il file con VLC: menu **Audio → Traccia audio** deve mostrare **due tracce**; sulla traccia 2 senti solo la tua voce (gli altri al massimo molto bassi).
 3. Dopo il primo report, nel `vox.log` del lavoro (cartella `_lavoro`) cerca le righe «traccia del microfono: …» e «chi registra (traccia del microfono): …»: confermano che Vox ha usato la traccia 2. Se trovi «una sola traccia audio» o «la traccia 2 non è il solo microfono», ricontrolla i punti 2 e 3.
 
-### 6. Due monitor: se condividi tu lo schermo
-Serve se hai due monitor e durante la call condividi tu un documento o un disegno. Se OBS registra solo il monitor con Teams, quello che condividi non finisce nel video; in più, mentre condividi, Teams rimpicciolisce la finestra della riunione e Vox non vede più chi parla. La soluzione: OBS registra **i due monitor affiancati** in un'unica immagine larga il doppio, e Vox la divide da solo nei due schermi (da Vox 0.1.4).
+### 7. Due monitor: se condividi tu lo schermo
+Serve se hai due monitor e durante la call condividi tu un documento o un disegno. Se OBS registra solo la finestra della riunione, quello che condividi non finisce nel video. La soluzione: OBS registra **la finestra della riunione a sinistra e il secondo monitor a destra** in un'unica immagine larga il doppio, e Vox la divide da solo nei due schermi (da Vox 0.1.4).
 
-1. **File → Impostazioni → Video** (Settings → Video): **Risoluzione di base (tela)** (Base Canvas Resolution) **3840x1080** e **Risoluzione in uscita (scalata)** (Output Resolution) **3840x1080**. Scrivi i valori a mano se non sono nell'elenco. **OK**.
-2. La **Cattura schermo** del monitor con la riunione (punto 1 di questa sezione): tasto destro → **Trasforma → Modifica la trasformazione** (Transform → Edit Transform). **Posizione** (Position) **0** e **0**; **Tipo di riquadro di delimitazione** (Bounding Box Type) **Ridimensiona all'interno dei limiti** (Scale to inner bounds); **Dimensione del riquadro di delimitazione** (Bounding Box Size) **1920** e **1080**.
-3. Nel riquadro **Fonti** premi **+** → **Cattura schermo** e scegli **l'altro monitor**. Stessa finestra del punto 2, ma con **Posizione** **1920** e **0**.
-4. Nell'anteprima di OBS devi vedere i due monitor uno accanto all'altro, ciascuno a riempire metà dell'immagine, con la riunione **a sinistra**. Il riquadro di delimitazione fa stare ogni monitor nella sua metà anche se ha una risoluzione diversa (per esempio 2560x1440): Vox divide l'immagine in due metà uguali.
-5. Durante la call condividi il monitor di destra, oppure una finestra che sta lì. Sul monitor di sinistra tieni la finestra della riunione grande e con i riquadri dei partecipanti: se Teams la riduce a una miniatura quando inizi a condividere, riaprila e ingrandiscila.
+1. **Archivio → Impostazioni → Video** (Settings → Video): **Risoluzione di base (inquadratura)** (Base Canvas Resolution) **3840x1080** e **Risoluzione effettiva di uscita (scalata)** (Output Resolution) **3840x1080**. Scrivi i valori a mano se non sono nell'elenco. **OK**.
+2. La fonte con la finestra della riunione (sezione 1): tasto destro → **Trasforma → Modifica trasformazione…** (Transform → Edit Transform). **Posizione** (Position) **0** e **0**; **Tipo di limiti** (Bounding Box Type) **Adatta** (Scale to inner bounds); **Limiti** (Bounding Box Size): larghezza **1920**, altezza **1080**.
+3. Nel riquadro **Fonti** premi **+** → **Cattura schermo** (Display Capture) e in **Schermo** scegli **il monitor su cui condividi**, non quello della riunione. Stessa finestra del punto 2, ma con **Posizione** **1920** e **0**.
+4. Nell'anteprima di OBS devi vedere la riunione nella metà **sinistra** e il monitor nella metà destra. Con questi limiti ognuno sta nella sua metà anche se ha una risoluzione diversa (per esempio 2560x1440): Vox divide l'immagine in due metà uguali.
+5. Durante la call condividi il monitor ripreso a destra, oppure una finestra che sta lì. Sull'altro monitor tieni la finestra della riunione grande e con i riquadri dei partecipanti: se Teams la riduce a una miniatura quando inizi a condividere, riaprila e ingrandiscila, poi guarda che nell'anteprima di OBS si veda ancora.
 
 Nel `vox.log` del lavoro la riga «registrazione con 2 schermi affiancati» conferma che Vox ha diviso l'immagine. Il file pesa di più, quanto dipende da cosa cambia sul secondo monitor: con un documento o un disegno fermo poco, con molti scorrimenti o un video fino al doppio (in genere 1–4 GB all'ora). Tutto quello che c'è sul secondo monitor finisce nella registrazione, anche quando non condividi: chiudi lì posta e chat private. Se hai un solo monitor, salta questa sezione.
 
 ### Consigli
 - **Cuffie con microfono**: con le casse del portatile la voce degli altri rientra un po' nel microfono. Vox lo regge (conta da dove viene la maggior parte dell'energia), ma con le cuffie la traccia 2 è più pulita.
-- **Teams a schermo**: tieni la finestra della riunione grande e non coperta da altre finestre, con i riquadri dei partecipanti visibili (vista Galleria, o la striscia dei riquadri durante una condivisione). Vox legge i nomi dai riquadri.
+- **Teams a schermo**: tieni la finestra della riunione grande e mai ridotta a icona, con i riquadri dei partecipanti visibili (vista Galleria, o la striscia dei riquadri durante una condivisione). Vox legge i nomi dai riquadri.
 - **Tema di Teams**: chiaro e scuro vanno bene entrambi (da Vox 0.1.3).
-- **Google Meet**: va bene anche Meet (da Vox 0.1.4), nel browser con i riquadri dei partecipanti visibili, come per Teams.
+- **Google Meet**: va bene anche Meet (da Vox 0.1.4), nel browser con i riquadri dei partecipanti visibili, come per Teams. Tieni la riunione in una finestra del browser tutta sua: se cambi scheda, OBS registra l'altra scheda.
 - **Microfono silenziato**: con NVIDIA Broadcast o programmi simili, mentre sei in muto la traccia 2 è silenzio totale. È normale, non è un errore di registrazione.
 - **Un collega nella tua stanza**: il tuo microfono sente anche lui, e Vox lo tiene come voce a parte («nella stanza, dal microfono»). Tu sei la voce più forte nel microfono (sei il più vicino) e, dalle call successive, quella più simile alla tua voce salvata da Vox. Vox salva la tua voce solo da call in cui hai parlato almeno un minuto. Se i due indizi non bastano, in **Correggi nomi…** la tua voce compare come «chi registra? da controllare»: controlla le frasi e scegli il nome giusto.
 
@@ -99,12 +130,15 @@ Nel `vox.log` del lavoro la riga «registrazione con 2 schermi affiancati» conf
 |---|---|
 | «Nessuna GPU NVIDIA rilevata» | Aggiorna il driver da nvidia.com/drivers (o chiedi all'IT) e riavvia il PC. Senza scheda NVIDIA Vox non funziona. |
 | «Claude Code non è installato» / «non è collegato» | Premi **Installa e collega Claude**, segui la finestra blu e il browser, poi **Ricontrolla**. |
+| «Claude va aggiornato» | Premi **Aggiorna Claude**. Claude è il programma che scrive i report: con una versione vecchia possono essere meno precisi. Lavori e account restano come sono. Se la finestra blu dice che Claude è in uso, chiudi le altre finestre di Claude e riprova; se non riesce, incolla in una mail all'IT il messaggio che ha già copiato per te. |
 | La finestra blu dice «Download non riuscito» | Manca internet o un firewall blocca `claude.ai`: riprova da un'altra rete o chiedi all'IT. |
 | «In attesa – limite Claude» nei lavori recenti | Hai esaurito l'uso di Claude per qualche ora (il messaggio dice quando si azzera). Più tardi premi **Riprendi**: il lavoro riparte da dove si era fermato. |
 | Finestra «Limite d'uso di Claude» | L'account ha i crediti a pagamento (uso extra) e Vox si è fermato al 90% del limite per non consumarli. **Aspetta**: riprendi quando il limite si azzera, senza costi. **Continua a pagamento**: il lavoro prosegue subito e la parte oltre il limite viene addebitata sull'account. |
+| «Il file è rovinato» / «non ha audio» / «l'audio è muto» | Vox non può lavorare su questo file. Prova ad aprirlo con VLC: se non si apre o non si sente niente, il problema è nella registrazione (chiedi se qualcun altro l'ha registrata). |
+| Nel report c'è «Affidabilità: Bassa» | La riga dice il motivo. Vedi «Quanto fidarsi del report». |
 | Lavoro interrotto (PC spento, errore) | In **Lavori recenti** premi **Riprendi**. **Rifai da capo** solo se il risultato era sbagliato. |
 | Nomi sbagliati nel report di una call | **Correggi nomi…**: scegli il nome giusto per ogni voce, Vox rifà il report. |
-| Nel report quasi nessuna voce ha un nome; nel `vox.log` c'è «ATTENZIONE: quasi nessun riquadro di chi parla riconosciuto» | Nel video Vox non vede quale riquadro di Teams o Meet è evidenziato: finestra della riunione coperta o troppo piccola, oppure una vista senza riquadri. Per questa call usa **Correggi nomi…**; per le prossime vedi «Consigli» in «Registrare una call con OBS». |
+| Nel report quasi nessuna voce ha un nome; nel `vox.log` c'è «ATTENZIONE: quasi nessun riquadro di chi parla riconosciuto» | Nel video Vox non vede quale riquadro di Teams o Meet è evidenziato: finestra della riunione ridotta a icona, coperta o troppo piccola, oppure una vista senza riquadri. Per questa call usa **Correggi nomi…**; per le prossime vedi «Consigli» in «Registrare una call con OBS». |
 | Quello che hai detto tu è attribuito a un altro | La registrazione ha una sola traccia audio: imposta OBS come in «Registrare una call con OBS». Per le call già registrate usa **Correggi nomi…**. |
 | Errore su Word o sul PDF | Chiudi le finestre di dialogo aperte in Word e premi **Riprendi**. |
 | «Spazio libero insufficiente» | Libera spazio o scegli un'altra cartella dei risultati. |
@@ -114,4 +148,4 @@ Qualcosa non va? **Impostazioni → Segnala un problema…** prepara la segnalaz
 
 ## Disinstallare
 **Impostazioni di Windows → App → App installate → Ingeniotec Vox → Disinstalla.**
-Restano, perché sono tuoi: i documenti in `Documenti\Ingeniotec Vox\`, le impostazioni di Vox e il registro errori (`%LOCALAPPDATA%\Ingeniotec Vox\`), e Claude Code (si toglie a parte, se non serve ad altro).
+Restano, perché sono tuoi: i documenti in `Documenti\Ingeniotec Vox\`, le impostazioni di Vox, le rubriche e il registro errori (`%LOCALAPPDATA%\Ingeniotec Vox\`), e Claude Code (si toglie a parte, se non serve ad altro).

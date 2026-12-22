@@ -17,7 +17,9 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, 
 
 from .. import REPO_URL, __version__
 from ..core.env_check import SETUP_SCRIPT, UPDATE_CHECK
-from . import nomi, runner, supporto
+from ..core import rubrica as rub
+from . import guida, nomi, runner, supporto
+from .rubrica import RubricaDialog
 from .runner import ERRORS, PHASES, Runner
 from .theme import THEMES, apply_style, col, qcol, saved_theme
 
@@ -152,6 +154,8 @@ class MainWindow(QMainWindow):
             group.addAction(act)
         menu.addAction("Cartella dei risultati…", self.choose_out)
         menu.addSeparator()
+        menu.addAction("Guida", lambda: guida.apri(self))
+        menu.addAction("Guida: come registrare con OBS", lambda: guida.apri(self, obs=True))
         menu.addAction("Segnala un problema…", self.report_problem)
         menu.addAction("Controlla aggiornamenti", lambda: self.check_updates(quiet=False))
         menu.addAction("Codice sorgente su GitHub", lambda: QDesktopServices.openUrl(QUrl(REPO_URL)))
@@ -327,6 +331,21 @@ class MainWindow(QMainWindow):
                                  "(registrazione OBS con 2 tracce audio, vedi la guida).")
         self.recorder_label = QLabel("Chi registra:")
         form.addRow(self.recorder_label, self.recorder)
+        self.book_row = QWidget()
+        bl = QHBoxLayout(self.book_row)
+        bl.setContentsMargins(0, 0, 0, 0)
+        self.book = QComboBox()
+        self.book.setToolTip("Facoltativa: nomi completi, aziende e sigle di un progetto, per scriverli giusti "
+                             "nel report.")
+        self.book_edit = QPushButton()
+        self.book_edit.clicked.connect(self._edit_book)
+        self.book.currentIndexChanged.connect(
+            lambda i: self.book_edit.setText("Modifica…" if i > 0 else "Nuova…"))
+        bl.addWidget(self.book, 1)
+        bl.addWidget(self.book_edit)
+        self.book_label = QLabel("Rubrica:")
+        form.addRow(self.book_label, self.book_row)
+        self._fill_books(self.settings.value("rubrica", ""))
         self.call_opts = QWidget()
         cl = QHBoxLayout(self.call_opts)
         cl.setContentsMargins(0, 0, 0, 0)
@@ -411,11 +430,29 @@ class MainWindow(QMainWindow):
         self.call_opts.setVisible(call)
         self.recorder.setVisible(call)
         self.recorder_label.setVisible(call)
+        self.book_row.setVisible(call)
+        self.book_label.setVisible(call)
         self.lesson_opts.setVisible(not call)
         exam = self.profile.currentData() == "esame"
         self.guide.setVisible(exam)
         self.guide_row_label.setVisible(exam)
         self._validate()
+
+    def _fill_books(self, chosen: str) -> None:
+        self.book.clear()
+        self.book.addItem("(nessuna)", "")
+        for n in rub.elenco():
+            self.book.addItem(n, n)
+        self.book.setCurrentIndex(max(self.book.findData(chosen), 0))
+        self.book_edit.setText("Modifica…" if self.book.currentIndex() > 0 else "Nuova…")
+
+    def _edit_book(self) -> None:
+        dlg = RubricaDialog(self.book.currentData() or "", self)
+        if dlg.exec():
+            self._fill_books(dlg.name)
+
+    def first_start(self) -> None:
+        guida.avviso_primo_avvio(self, self.settings)
 
     def _validate(self) -> bool:
         msg = ""
@@ -589,7 +626,8 @@ class MainWindow(QMainWindow):
             name = pipeline_call.default_name(video)
             rec = {"tipo": "call", "video": str(video),
                    "opzioni": {"trascrizione": self.cb_transcript.isChecked(),
-                               "chi_registra": self.recorder.text().strip()}}
+                               "chi_registra": self.recorder.text().strip(),
+                               "rubrica": self.book.currentData() or ""}}
         else:
             n = self.number.value() or None
             name = f"L{n}_{meta['iso']}" if n else f"Lezione_{meta['iso']}"
@@ -607,6 +645,7 @@ class MainWindow(QMainWindow):
         self.settings.setValue("modo", "call" if self.rb_call.isChecked() else "lezione")
         self.settings.setValue("corso", self.course.text().strip())
         self.settings.setValue("chi_registra", self.recorder.text().strip())
+        self.settings.setValue("rubrica", self.book.currentData() or "")
         self.settings.setValue("profilo_idx", self.profile.currentIndex())
         self.settings.setValue("guida", self.guide.text())
         redo = None

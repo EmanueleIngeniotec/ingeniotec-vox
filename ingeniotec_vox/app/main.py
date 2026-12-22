@@ -39,6 +39,8 @@ def main() -> int:
         pass
     w = MainWindow()
     w.show()
+    from PySide6.QtCore import QTimer
+    QTimer.singleShot(400, w.first_start)       # a finestra già visibile
     return app.exec()
 
 
