@@ -63,6 +63,8 @@ def build_report(r: dict, meta: dict, dst: Path, allegato_name: str) -> Path:
             ['Durata', duration_text(meta['durata'])],
             ['Partecipanti', ', '.join(persone) or '—'],
             ['Registrazione', meta['video']]]
+    if meta.get('affidabilita'):
+        rows.append(['Affidabilità', meta['affidabilita']])
     d.table(['Voce', 'Dettaglio'], rows, _w(22, 78), bold_first=True)
 
     d.h1('Sintesi')
@@ -114,6 +116,10 @@ def build_allegato(r: dict, meta: dict, shots: list[dict], dst: Path,
             idx = max((i for i, a in enumerate(args) if secs(a['inizio']) <= s['t']), default=0)
         by_arg[idx].append(s)
 
+    if meta.get('poco_chiari'):
+        d.note("Tratti della registrazione che si capiscono male, da riascoltare se servono: min. "
+               + ', '.join(meta['poco_chiari']) + '.')
+
     d.h1('Indice degli argomenti')
     d.table(['#', 'Argomento', 'Min. video'],
             [[str(n), a['titolo'], f"{a['inizio']} – {a['fine']}"] for n, a in enumerate(args, 1)],
@@ -152,7 +158,8 @@ def build_allegato(r: dict, meta: dict, shots: list[dict], dst: Path,
     if transcript:
         d.page_break()
         d.h1('Trascrizione automatica')
-        d.note('Trascrizione automatica (Whisper), non rivista: può contenere errori su nomi e termini tecnici.')
+        d.note('Trascrizione automatica (Whisper), non rivista: può contenere errori su nomi e termini tecnici. '
+               '[incerto]: frase che si capisce male; (?): nome non sicuro.')
         # paragrafi di circa un minuto: una riga per segmento Whisper raddoppierebbe le pagine
         groups, cur = [], []
         for s in transcript['segments']:
@@ -165,7 +172,7 @@ def build_allegato(r: dict, meta: dict, shots: list[dict], dst: Path,
             p = d.d.add_paragraph(); d._spacing(p, after=60)
             d.runs(p, f"[{hms(g[0]['start'])}] ", size=8, color='7F7F7F', bold=True)
             if g[0].get('persona'):
-                d.runs(p, f"{g[0]['persona']}: ", size=8, bold=True)
-            d.runs(p, ' '.join(s['text'] for s in g), size=8)
+                d.runs(p, f"{g[0]['persona']}{' (?)' if g[0].get('persona_incerta') else ''}: ", size=8, bold=True)
+            d.runs(p, ' '.join(('[incerto] ' if s.get('incerto') else '') + s['text'] for s in g), size=8)
     d.save(dst)
     return dst

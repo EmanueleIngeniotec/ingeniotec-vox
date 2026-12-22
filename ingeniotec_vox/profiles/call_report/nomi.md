@@ -14,7 +14,7 @@ Chi registra la riunione non si riconosce dal video (il suo riquadro non viene e
 
 Voci e campioni:
 {voci}
-
+{rubrica}
 Compito:
 1. Apri con lo strumento Read ogni foglio delle voci.
 2. Per riconoscere le persone, apri anche i fotogrammi in cui si vede la griglia dei partecipanti con i nomi (fogli di anteprima `fogli/foglio_*.jpg`, fotogrammi a piena risoluzione `fotogrammi/<id>_*.jpg`; elenco: {fotogrammi}). Nei riquadri piccoli il nome spesso non è scritto: riconosci la persona dal volto, dagli abiti e dallo sfondo confrontandola con la griglia. Un riquadro con le sole iniziali (camera spenta) si riconosce dalle iniziali.

@@ -28,6 +28,7 @@ PHASES = {
         "nomi": ("Nomi di chi parla", 8),
         "blocchi": ("Analisi della conversazione", 22),
         "report": ("Composizione del report", 10),
+        "verifica": ("Verifica sulla trascrizione", 8),
         "schermate": ("Scelta delle schermate", 8),
         "documenti": ("Documenti Word", 2),
         "pdf": ("PDF", 10),
@@ -86,6 +87,8 @@ def job_args(record: dict, job_dir: Path, redo: str | None = None,
             args.append("--trascrizione")
         if o.get("chi_registra"):
             args += ["--chi-registra", o["chi_registra"]]
+        if o.get("rubrica"):
+            args += ["--rubrica", o["rubrica"]]
     else:
         args = ["lezione", record["video"], *out, "--profilo", o.get("profilo") or "esame"]
         if o.get("corso"):

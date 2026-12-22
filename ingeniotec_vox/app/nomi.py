@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QGridLayout
 
 from ..core.diarize import MIN_VOICE
 from ..core.jobs import writable
-from ..pipeline_call import CORREZIONI
+from ..pipeline_call import CORREZIONI, RUBRICA
 
 KEEP = "(lascia com'è)"
 NONE = "(nessuno – non identificata)"
@@ -60,7 +60,8 @@ class NamesDialog(QDialog):
         corr = (_load(self.work, CORREZIONI) or {}).get("voci", {})
 
         people = [p["nome"] for p in part["partecipanti"]]
-        for n in nomi["persone"]:
+        book = (_load(self.work, RUBRICA) or {}).get("persone", [])
+        for n in [*nomi["persone"], *(p["nome"] for p in book)]:
             if n not in people:
                 people.append(n)
 
@@ -98,6 +99,8 @@ class NamesDialog(QDialog):
             if info.get("modo") == "microfono":
                 shown += ("<br><i>(chi registra? da controllare)</i>" if info.get("incerta")
                           else "<br><i>(chi registra, dal microfono)</i>")
+            elif info.get("incerta"):
+                shown += "<br><i>(incerto: controlla)</i>"
             elif info.get("stanza"):
                 shown += "<br><i>(nella stanza, dal microfono)</i>"
             grid.addWidget(QLabel(shown), row, 2)

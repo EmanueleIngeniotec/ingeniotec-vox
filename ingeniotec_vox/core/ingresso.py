@@ -97,6 +97,8 @@ def _decode_track(path: Path, track: int, limit: int | None):
                 continue
             for fr in decoded:
                 key = (fr.format.name, fr.layout.name, fr.sample_rate)
+                if not fr.samples or not fr.sample_rate:
+                    continue
                 if fmt is not None and key != fmt:      # formato cambiato a metà registrazione
                     add(resampler.resample(None))
                     resampler = av.AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
@@ -110,8 +112,15 @@ def _decode_track(path: Path, track: int, limit: int | None):
                     fed = fr.time - origin
                 fed += fr.samples / fr.sample_rate
                 fr.pts = None
-                add(resampler.resample(fr))
-        add(resampler.resample(None))
+                try:
+                    add(resampler.resample(fr))
+                except av.error.FFmpegError:    # intestazione rovinata: formato impossibile
+                    resampler = av.AudioResampler(format="s16", layout="mono", rate=SAMPLE_RATE)
+                    fed = total / SAMPLE_RATE
+        try:
+            add(resampler.resample(None))
+        except av.error.FFmpegError:
+            pass
     x = np.concatenate(chunks) if chunks else np.zeros(0, np.int16)
     return (x[:limit] if limit else x).astype(np.float32) / 32768.0
 

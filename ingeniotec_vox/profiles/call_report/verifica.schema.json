@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "properties": {
+    "modifiche": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "codice": {"type": "string"},
+          "esito": {"type": "string", "enum": ["correggere", "da_verificare"]},
+          "testo": {"type": "string"},
+          "chi": {"type": "string"},
+          "quando": {"type": "string"},
+          "min": {"type": "string"},
+          "citazione": {"type": "string"},
+          "motivo": {"type": "string"}
+        },
+        "required": ["codice", "esito", "testo", "chi", "quando", "min", "citazione", "motivo"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["modifiche"],
+  "additionalProperties": false
+}

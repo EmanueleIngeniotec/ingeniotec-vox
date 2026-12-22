@@ -139,6 +139,20 @@ def test_file_troncato() -> None:
     assert frames.candidates(cut, TMP / "fc") and diarize.scan_highlights(cut)
 
 
+def test_pacchetti_audio_rovinati() -> None:
+    """Byte sporchi in mezzo al file (disco pieno, copia interrotta): si salta il pezzo, non ci si ferma."""
+    p = media("sano.m4a", [REMOTE + LOCAL])
+    for seed in range(4):
+        raw = bytearray(p.read_bytes())
+        rng = np.random.default_rng(seed)
+        for at in rng.integers(len(raw) // 10, len(raw) * 8 // 10, 40):
+            raw[at:at + 200] = rng.integers(0, 256, 200, dtype=np.uint8).tobytes()
+        bad = TMP / f"sporco{seed}.m4a"
+        bad.write_bytes(raw[:len(p.read_bytes())])
+        s, _, _ = ingresso.speech_audio(bad)
+        assert SECS * 0.7 < len(s) / SR < SECS * 1.2, len(s) / SR
+
+
 def test_solo_audio() -> None:
     p = media("solo.m4a", [REMOTE + LOCAL])
     r = ingresso.probe(p)

@@ -35,6 +35,8 @@ MODEL_DIRNAME = "diarizzazione"
 EMBEDDING_MODEL = "3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
 
 UNIT_SECONDS = 3.0      # lunghezza indicativa di un pezzo di parlato
+PAUSE = 0.35            # s di silenzio tra due parole: possibile cambio di chi parla
+MIN_TURN = 1.5          # un turno più corto dentro un segmento non si stacca (un «sì» sovrapposto)
 MIN_UNIT = 1.0          # pezzi più corti si allargano attorno al centro
 THRESHOLD = 0.60        # somiglianza (coseno) minima per unire due gruppi
 MIN_VOICE = 8.0         # secondi: sotto, una voce si unisce alla più simile …
@@ -68,6 +70,9 @@ ZOOM = 1.6              # secondo tentativo se non si trova quasi nessun riquadr
 HIGHLIGHT_WARN = 0.05   # sotto questa quota di fotogrammi chiave con un riquadro il log avvisa
 LAG = 0.8               # s: Teams evidenzia il riquadro con un po' di ritardo
 SAMPLES_PER_VOICE = 8
+MIN_AGREE = 2           # campioni concordi per dare per certo il nome di una voce
+MIX_MARGIN = 0.06       # voce mista: vantaggio minimo della persona più simile sulla seconda
+MIX_MIN = 1.5           # s: un pezzo più corto di una voce mista non decide da solo
 PURE = 0.75             # quota dei campioni con lo stesso nome per dare il nome a tutta la voce
 
 
@@ -96,9 +101,27 @@ def available() -> bool:
 
 # ---------------------------------------------------------------- voci
 
+def _word_units(i: int, words: list) -> list[tuple[int, float, float]]:
+    """Pezzi di ~`UNIT_SECONDS` tagliati tra una parola e l'altra, di preferenza alle pause."""
+    out, a = [], 0
+    for k in range(len(words)):
+        length = words[k][1] - words[a][0]
+        pause = words[k + 1][0] - words[k][1] if k + 1 < len(words) else 9.0
+        if k + 1 == len(words) or length >= UNIT_SECONDS or (pause >= PAUSE and length >= MIN_TURN):
+            out.append((i, words[a][0], max(words[k][1], words[a][0] + 0.05)))
+            a = k + 1
+    # coda troppo corta: si unisce al pezzo prima, se non c'è una pausa in mezzo
+    if len(out) > 1 and out[-1][2] - out[-1][1] < MIN_UNIT and out[-1][1] - out[-2][2] < PAUSE:
+        out[-2:] = [(i, out[-2][1], out[-1][2])]
+    return out
+
+
 def _units(segments: list[dict]) -> list[tuple[int, float, float]]:
     units = []
     for i, s in enumerate(segments):
+        if s.get("parole"):
+            units += _word_units(i, s["parole"])
+            continue
         length = s["end"] - s["start"]
         n = max(1, round(length / UNIT_SECONDS))
         for k in range(n):
@@ -315,6 +338,63 @@ def _cluster(emb, weights, threshold: float):
     return labels
 
 
+def split_turns(segments: list[dict], pezzi: list) -> tuple[list[dict], list]:
+    """Divide i segmenti di Whisper dove cambia la voce: un segmento può contenere più turni (domanda
+    e risposta), e darlo tutto a chi parla di più mette le parole in bocca alla persona sbagliata.
+    Restituisce i nuovi segmenti e i pezzi con l'indice aggiornato."""
+    by_seg: dict[int, list] = {}
+    for p in pezzi:
+        by_seg.setdefault(p[3], []).append(p)
+    out, new_p = [], []
+    for i, s in enumerate(segments):
+        mine = by_seg.get(i, [])
+        runs: list[list] = []
+        for p in mine:
+            if runs and runs[-1][-1][2] == p[2]:
+                runs[-1].append(p)
+            else:
+                runs.append([p])
+
+        def length(r):
+            return sum(p[1] - p[0] for p in r)
+        # i turni troppo corti restano con il vicino più lungo
+        while len(runs) > 1 and min(map(length, runs)) < MIN_TURN:
+            k = min(range(len(runs)), key=lambda x: length(runs[x]))
+            near = [x for x in (k - 1, k + 1) if 0 <= x < len(runs)]
+            j = max(near, key=lambda x: length(runs[x]))
+            a, b = min(j, k), max(j, k)
+            runs[a:b + 1] = [runs[a] + runs[b]]
+            # dopo l'unione due vicini possono avere la stessa voce prevalente: diventano uno solo
+            m = 0
+            while m + 1 < len(runs):
+                if _main_voice(runs[m]) == _main_voice(runs[m + 1]):
+                    runs[m:m + 2] = [runs[m] + runs[m + 1]]
+                else:
+                    m += 1
+        words = s.get("parole") or []
+        if len(runs) < 2 or not words or s.get("incerto") == "ripetizioni":
+            new_p += [[p[0], p[1], p[2], len(out)] for p in mine]
+            out.append(s)
+            continue
+        cuts = [r[0][0] for r in runs[1:]]
+        groups: list[list] = [[] for _ in runs]
+        for w in words:
+            groups[sum(w[0] >= c - 1e-6 for c in cuts)].append(w)
+        for r, g in zip(runs, groups):
+            if g:
+                out.append({**s, "start": g[0][0], "end": g[-1][1], "parole": g,
+                            "text": "".join(w[2] for w in g).strip()})
+            new_p += [[p[0], p[1], p[2], max(len(out) - 1, 0)] for p in r]
+    return out, new_p
+
+
+def _main_voice(run: list) -> str:
+    talk: dict = {}
+    for p in run:
+        talk[p[2]] = talk.get(p[2], 0.0) + p[1] - p[0]
+    return max(talk, key=talk.get)
+
+
 def _by_segment(pezzi: list, n_seg: int, key: int = 2) -> list[dict]:
     """Per ogni segmento di Whisper, l'etichetta (voce o nome) che copre più tempo."""
     votes: list[dict] = [{} for _ in range(n_seg)]
@@ -333,7 +413,8 @@ def diarize(audio: Path, segments: list[dict], threshold: float = THRESHOLD,
     """Assegna una voce a ogni segmento di Whisper. `audio`: video o audio della call.
     `saved_print`: impronta salvata di chi registra, aiuta a sceglierlo tra le voci del microfono.
 
-    Restituisce (risultato, impronte): il risultato va nel checkpoint `voci.json`,
+    Restituisce (risultato, impronte): il risultato va nel checkpoint `voci.json`, tranne
+    `trascrizione` (i segmenti divisi ai cambi di voce, che sostituiscono quelli di Whisper);
     le impronte dei pezzi (matrice numpy) servono ad abbinare i nomi.
     """
     import numpy as np
@@ -343,7 +424,7 @@ def diarize(audio: Path, segments: list[dict], threshold: float = THRESHOLD,
     mic_info = {"tracce": audio_info["tracce"], "usata": False}
     if not units:
         return ({"modello": EMBEDDING_MODEL, "soglia": threshold, "microfono": mic_info, "voci": [],
-                 "segmenti": [], "pezzi": []}, np.zeros((0, 1), np.float32))
+                 "segmenti": [], "pezzi": [], "trascrizione": segments}, np.zeros((0, 1), np.float32))
     emb = _embeddings(samples, units, threads or min(16, os.cpu_count() or 4), progress)
     weights = np.array([u1 - u0 for _, u0, u1 in units])
 
@@ -399,6 +480,7 @@ def diarize(audio: Path, segments: list[dict], threshold: float = THRESHOLD,
     order = sorted(talk, key=talk.get, reverse=True)
     name = {lab: f"V{k + 1}" for k, lab in enumerate(order)}
     pezzi = [[round(u0, 2), round(u1, 2), name[lab], i] for (i, u0, u1), lab in zip(units, labels)]
+    segments, pezzi = split_turns(segments, pezzi)
     seg_out = [{"voce": s["etichetta"], "quota": s["quota"]}
                for s in _by_segment(pezzi, len(segments))]
 
@@ -414,7 +496,17 @@ def diarize(audio: Path, segments: list[dict], threshold: float = THRESHOLD,
     if rec_lab is not None:
         mic_info["chi_registra"] = name[rec_lab]
     return ({"modello": EMBEDDING_MODEL, "soglia": threshold, "microfono": mic_info, "voci": voci,
-             "segmenti": seg_out, "pezzi": pezzi}, emb)
+             "segmenti": seg_out, "pezzi": pezzi, "trascrizione": segments}, emb)
+
+
+def _fill_between(names: list, pezzi: list, idx: list) -> None:
+    """Un pezzo dubbio tra due pezzi vicini della stessa voce con lo stesso nome prende quel nome."""
+    for a, k in enumerate(idx):
+        if names[k] or not 0 < a < len(idx) - 1:
+            continue
+        p, n = idx[a - 1], idx[a + 1]
+        if names[p] and names[p] == names[n] and pezzi[k][0] - pezzi[p][1] < 2 and pezzi[n][0] - pezzi[k][1] < 2:
+            names[k] = names[p]
 
 
 def resolve_names(diar: dict, emb, evid: dict, answer: dict, n_seg: int, recorder: str = "") -> dict:
@@ -424,10 +516,15 @@ def resolve_names(diar: dict, emb, evid: dict, answer: dict, n_seg: int, recorde
       proposto da Claude se la certezza non è bassa; le altre voci del microfono (persone
       nella stessa stanza) seguono le regole delle altre voci;
     - voce con un nome in almeno `PURE` dei campioni: tutta la voce prende quel nome;
+    - voce con un solo campione, smentito dal nome che Claude ricava dalla conversazione: nessun nome;
     - voce mista (due persone con voci simili unite): ogni suo pezzo va alla persona,
       tra quelle viste nei suoi campioni, con l'impronta media più simile (impronte medie
       calcolate sui campioni di tutte le voci);
     - voce senza campioni utili: il nome proposto da Claude, se la certezza non è bassa.
+
+    Un nome che poggia su un solo campione, o solo sulla conversazione senza certezza alta, è
+    **incerto** (`incerta`, e `incerti` per segmento): il report lo tratta come tale. Un pezzo di voce
+    mista senza una persona chiaramente più simile resta senza nome: meglio «?» del nome sbagliato.
     """
     import numpy as np
 
@@ -478,8 +575,16 @@ def resolve_names(diar: dict, emb, evid: dict, answer: dict, n_seg: int, recorde
             top = max(set(names), key=names.count)
             share = names.count(top) / len(names)
             info["accordo"] = round(share, 2)
+            other = cl.get("nome", "").strip() if cl.get("certezza") in ("alta", "media") else ""
+            if len(names) == 1 and other and other != top:
+                # un campione solo, smentito dalla conversazione: nessuno dei due nomi è affidabile
+                info.update(nome="", modo="non identificata")
+                voci[vid] = info
+                continue
             if share >= PURE or len(names) == 1 or not centroids:
                 info.update(nome=top, modo="voce")
+                if names.count(top) < MIN_AGREE:
+                    info["incerta"] = True
                 for k in idx:
                     piece_name[k] = top
             else:
@@ -487,9 +592,14 @@ def resolve_names(diar: dict, emb, evid: dict, answer: dict, n_seg: int, recorde
                 info.update(nome=" / ".join(seen), modo="mista")
                 mat = np.stack([centroids[n] for n in seen])
                 for k in idx:
-                    piece_name[k] = seen[int(np.argmax(mat @ emb[k]))]
+                    sims = mat @ emb[k]
+                    order = np.argsort(sims)[::-1]
+                    clear = sims[order[0]] - sims[order[1]] >= MIX_MARGIN
+                    if clear and pezzi[k][1] - pezzi[k][0] >= MIX_MIN:
+                        piece_name[k] = seen[int(order[0])]
+                _fill_between(piece_name, pezzi, idx)
         elif cl.get("nome") and cl.get("certezza") in ("alta", "media"):
-            info.update(nome=cl["nome"], modo="conversazione")
+            info.update(nome=cl["nome"], modo="conversazione", incerta=cl["certezza"] != "alta")
             for k in idx:
                 piece_name[k] = cl["nome"]
         else:
@@ -504,7 +614,9 @@ def resolve_names(diar: dict, emb, evid: dict, answer: dict, n_seg: int, recorde
     for k, p in enumerate(pezzi):
         if piece_name[k]:
             talk[piece_name[k]] = talk.get(piece_name[k], 0.0) + p[1] - p[0]
-    return {"voci": voci, "segmenti": seg, "copertura": round(covered / total, 3),
+    doubt = {v["id"] for v in diar["voci"] if voci[v["id"]].get("incerta") and not v.get("chi_registra")}
+    unsure = [d["voce"] in doubt and bool(n) for d, n in zip(diar["segmenti"], seg)]
+    return {"voci": voci, "segmenti": seg, "incerti": unsure, "copertura": round(covered / total, 3),
             "persone": {n: round(s) for n, s in sorted(talk.items(), key=lambda x: -x[1])}}
 
 
