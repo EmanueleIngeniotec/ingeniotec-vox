@@ -686,6 +686,8 @@ class MainWindow(QMainWindow):
                 redo = "trascrizione"
             elif cont is None or box.clickedButton() is not cont:
                 return
+            else:       # un «Rifai» chiesto e mai cominciato (report aperto in Word) si lascia perdere
+                runner.write_record(d, richiesto="")
         self.launch(d, rec, runner.job_args(rec, d, redo=redo))
 
     # ------------------------------------------------------------------ pagina di avanzamento

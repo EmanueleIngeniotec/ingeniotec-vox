@@ -69,7 +69,7 @@ def reset_from(job: Job, step: str, steps: dict = STEPS) -> None:
     for s in reversed(names[names.index(step):]):
         for item in reversed(steps[s]):
             _remove(job.path(item))
-    job.record(rifai="")
+    job.record(rifai="", richiesto="")
     job.log(f"Checkpoint cancellati dalla fase '{step}' in poi")
 
 
@@ -338,20 +338,27 @@ def run(video: Path, out_root: Path, nome: str | None = None, *, with_transcript
                         "blocco_min": block_minutes, "chi_registra": recorder, "rubrica": rubrica})
 
     def go():
-        # che cosa rifare si scrive prima di ogni possibile stop: «Riprendi» non lo sa e lo legge da lì
-        todo = [s for s in (redo, before.get("rifai")) if s in STEPS]
+        todo = asked(before, redo, STEPS)
         old = before.get("opzioni", {}).get("chi_registra")
         if old is not None and old.strip() != recorder.strip() and job.has("nomi.json"):
             job.log("«Chi registra» è cambiato: rifaccio nomi e report")
             todo.append("nomi")
         step = min(todo, key=list(STEPS).index, default="")
-        job.record(rifai=step)
+        job.record(richiesto=step)
         docs_free(before)
         prepare(job, video, step, before, STEPS)
         book = load_book(job, rubrica)
         return _run(job, video, with_transcript, max_shots, block_minutes, workers, model,
                     recorder.strip(), book)
     return guarded(job, go)
+
+
+def asked(before: dict, redo: str | None, steps: dict) -> list[str]:
+    """Le fasi da cui rifare il lavoro, da `lavoro.json`: «Riprendi» non sa che cosa si era chiesto.
+
+    `rifai`: cancellazione cominciata e interrotta, va finita per forza. `richiesto`: solo chiesto, e fermato
+    prima di toccare i file (report aperto in Word): vale finché non si chiede altro."""
+    return [s for s in (before.get("rifai"), redo or before.get("richiesto")) if s in steps]
 
 
 def prepare(job: Job, video: Path, redo: str | None, before: dict, steps: dict) -> None:

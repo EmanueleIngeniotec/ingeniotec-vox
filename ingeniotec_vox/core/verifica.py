@@ -93,7 +93,9 @@ def codici(text: str) -> set[str]:
     maiuscolo: «minimo 12» o «circa 40» sono una parola e un numero. Le unità («m2», «kg/m2») non sono sigle."""
     text = re.sub(r"[²³]", "", text)
     found = re.findall(r"(?<![A-Za-z0-9])(?:[A-Z]{1,6}[ _-]?\d[\dA-Za-z]*|[A-Za-z]{1,6}\d[\dA-Za-z]*)", text)
-    return {re.sub(r"[\s_-]", "", _plain(c)) for c in found if not re.fullmatch(r"[mck]?m[23]", c)}
+    # «I 4 ventilatori», «DA 12 m»: una parola a inizio frase o in maiuscolo, non una sigla
+    return {re.sub(r"[\s_-]", "", _plain(c)) for c in found if not re.fullmatch(r"[mck]?m[23]", c)
+            and not re.match(r"(?:A|E|I|O|AL|DA|DI|IL|IN|LA|LE|SU|UN|DAL|DEL|DAI|DEI|CON|PER|TRA|FRA|NON|ORE)[ ]", c)}
 
 
 def numeri(text: str) -> set[float]:

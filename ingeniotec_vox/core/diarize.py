@@ -536,21 +536,32 @@ def choose_mic(verdicts: dict, units: list, emb, weights, saved=None, lights=Non
     parla, quello degli altri sì). I riquadri valgono come prova solo se per un'altra traccia si vedono: in
     un video in cui non se ne riconosce nessuno, «nessun riquadro» non dice niente."""
     first = next(iter(verdicts))
-    if len(verdicts) == 1:
-        return first, False, ""
     said = {k: (v == 1) for k, v in verdicts.items()}
+
+    def lit(mask) -> float | None:
+        """Quota di fotogrammi con un riquadro evidenziato mentre parla chi sta in `mask`."""
+        mine = [(units[i][1], units[i][2]) for i in range(len(units)) if mask[i]]
+        seen = [bool(f["riquadri"]) for f in (lights() if lights and mine else [])
+                if any(a + LAG / 2 <= f["t"] <= b + LAG / 2 for a, b in mine)]
+        return sum(seen) / len(seen) if len(seen) >= 5 else None
+    if len(verdicts) == 1:
+        # come da guida: si usa sempre. Solo se i riquadri dicono l'opposto (accesi quando parla lei, spenti
+        # quando parlano gli altri) la traccia può essere l'audio della riunione: allora il nome è incerto
+        if saved is not None and said[first].any() and \
+                float(_centroid(emb[said[first]], weights[said[first]]) @ saved) >= PRINT_MIN:
+            return first, False, ""
+        mine = lit(said[first])
+        others = lit(verdicts[first] == 0) if mine is not None and mine >= LIT_OTHERS else None
+        if others is not None and others <= LIT_MINE:
+            return first, True, (f"la traccia {first} sembra l'audio degli altri e non il microfono: controlla le "
+                                 "tracce in OBS")
+        return first, False, ""
     if saved is not None:
         sims = {k: float(_centroid(emb[m], weights[m]) @ saved) if m.any() else -1.0 for k, m in said.items()}
         best = max(sims, key=sims.get)
         if sims[best] >= PRINT_MIN and sims[best] - max(s for k, s in sims.items() if k != best) >= PRINT_MARGIN:
             return best, False, f"microfono sulla traccia {best} (impronta {sims[best]:.2f})"
-    rate = {}
-    for k, m in said.items():
-        mine = [(units[i][1], units[i][2]) for i in range(len(units)) if m[i]]
-        seen = [bool(f["riquadri"]) for f in (lights() if lights and mine else [])
-                if any(a + LAG / 2 <= f["t"] <= b + LAG / 2 for a, b in mine)]
-        if len(seen) >= 5:
-            rate[k] = sum(seen) / len(seen)
+    rate = {k: r for k, r in ((k, lit(m)) for k, m in said.items()) if r is not None}
     left = [k for k in verdicts if rate.get(k, 0.0) < LIT_OTHERS]       # le altre sono dei partecipanti
     if left and len(left) < len(verdicts):
         best = min(left, key=lambda k: rate.get(k, 1.0))
@@ -592,7 +603,7 @@ def diarize(audio: Path, segments: list[dict], threshold: float = THRESHOLD,
     weights = np.array([u1 - u0 for _, u0, u1 in units])
     is_mic = np.zeros(len(units), bool)
     unsure = np.zeros(len(units), bool)
-    forced = False
+    forced = copy = False
     if views:
         verdicts = {k: mic_verdict(m, x, units, frames=f) for k, (m, x, f) in views.items()}
         track, forced, why = choose_mic(verdicts, units, emb, weights, saved_print, lights)
@@ -644,6 +655,9 @@ def diarize(audio: Path, segments: list[dict], threshold: float = THRESHOLD,
         for lab in mic_labs:
             m = mic_idx[labels[mic_idx] == lab]
             stats[lab] = {"db": float(np.median(level[m])), "centro": _centroid(emb[m], weights[m])}
+        if copy:        # in una copia di tutto l'audio il volume non dice chi è vicino al microfono
+            for s in stats.values():
+                s["db"] = 0.0
         rec_lab, incerta, motivo = pick_recorder(stats, saved_print)
         mic_info.update(incerta=incerta or forced, scelta=motivo + (f"; {why}" if forced else ""),
                         impronta_salvata=saved_print is not None)

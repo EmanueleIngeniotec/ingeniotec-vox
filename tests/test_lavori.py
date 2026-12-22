@@ -147,11 +147,25 @@ def test_report_aperto_in_word() -> None:
         assert "Report.docx" in str(exc) and CALLS == [], CALLS
     finally:
         k.CloseHandle(wintypes.HANDLE(h))
-    assert read(w, "lavoro.json")["rifai"] == "blocchi"
+    assert read(w, "lavoro.json")["richiesto"] == "blocchi"
     job("i")                                # «Riprendi», senza dire che cosa rifare
     assert CALLS == ["blocco", "report", "verifica"], CALLS
     job("i")
     assert CALLS == [], "fatto una volta, non si ripete"
+
+
+def test_nuova_richiesta_dopo_un_rifai_bloccato() -> None:
+    """«Rifai da capo» fermato dal report aperto, poi «Correggi nomi»: vale l'ultima richiesta, e i nomi
+    corretti a mano non si perdono."""
+    w = job("k")
+    rec = read(w, "lavoro.json")
+    (w / "lavoro.json").write_text(json.dumps({**rec, "richiesto": "trascrizione"}), "utf-8")
+    (w / pc.CORREZIONI).write_text(json.dumps({"voci": {"V1": "Persona C"}}), "utf-8")
+    job("k", redo="blocchi")
+    assert CALLS == ["blocco", "report", "verifica"] and (w / pc.CORREZIONI).exists(), CALLS
+    (w / "lavoro.json").write_text(json.dumps({**rec, "rifai": "trascrizione"}), "utf-8")
+    job("k", redo="blocchi")
+    assert CALLS[0] == "trascrizione", "cancellazione già cominciata: si finisce"
 
 
 def test_chi_registra_cambiato() -> None:

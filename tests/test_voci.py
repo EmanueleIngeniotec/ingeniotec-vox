@@ -86,6 +86,8 @@ def test_quale_traccia_e_il_microfono() -> None:
     assert diarize.choose_mic(v, units, emb, w, lights=lambda: lit)[:2] == (1, False), "dai riquadri"
     always = [{**f, "riquadri": [[0, 0, 9, 9]]} for f in lit]
     assert diarize.choose_mic({2: mine}, units, emb, w, lights=lambda: always)[:2] == (2, False), "guida: sempre la 2"
+    assert diarize.choose_mic({2: 1 - mine}, units, emb, w, lights=lambda: lit)[:2] == (2, True), "tracce scambiate"
+    assert diarize.choose_mic({2: 1 - mine}, units, emb, w, saved=b, lights=lambda: lit)[:2] == (2, False)
     none = [{**f, "riquadri": []} for f in lit]
     assert diarize.choose_mic(v, units, emb, w, lights=lambda: none)[1], "nessun riquadro nel video non è una prova"
     assert diarize.choose_mic(v, units, emb, w, lights=lambda: always)[1], "Meet: si evidenzia anche chi registra"

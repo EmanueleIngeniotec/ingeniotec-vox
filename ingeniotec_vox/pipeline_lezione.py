@@ -20,7 +20,7 @@ from .core import claude, frames, ingresso, transcribe
 from .core.jobs import RECORD, Job
 from .docs import call_report, guida as guide_doc, lezione, pdf
 from .docs.lezione import hm, to_secs
-from .pipeline_call import (ask, call_meta, check_input, docs_free, log_audio, guarded, log_setup, now, prepare, reset_from as _reset,
+from .pipeline_call import (ask, asked, call_meta, check_input, docs_free, log_audio, guarded, log_setup, now, prepare, reset_from as _reset,
                             retire_old, transcript_text)
 from .profiles import Profile
 
@@ -136,13 +136,13 @@ def run(video: Path, out_root: Path, *, corso: str = "", numero: int | None = No
                         "max_schermate": max_shots})
 
     def go():
-        todo = [s for s in (redo, before.get("rifai")) if s in STEPS]
+        todo = asked(before, redo, STEPS)
         old = before.get("opzioni", {}).get("profilo")
         if old and old != profilo and job.has("struttura.json"):
             job.log("Il tipo di lezione è cambiato: rifaccio i contenuti")
             todo.append("struttura")
         step = min(todo, key=list(STEPS).index, default="")
-        job.record(rifai=step)
+        job.record(richiesto=step)
         docs_free(before)
         prepare(job, video, step, before, STEPS)
         return _run(job, video, prof, exam, meta, corso, numero, guida, docente, max_shots, workers, model)
