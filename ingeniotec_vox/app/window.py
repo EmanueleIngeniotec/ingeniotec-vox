@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QFormLayout
 
 from .. import REPO_URL, __version__
 from ..core.env_check import SETUP_SCRIPT, UPDATE_CHECK
+from ..core.jobs import writable
 from ..core import rubrica as rub
 from . import guida, nomi, runner, supporto
 from .rubrica import RubricaDialog
@@ -686,7 +687,8 @@ class MainWindow(QMainWindow):
                 redo = "trascrizione"
             elif cont is None or box.clickedButton() is not cont:
                 return
-            else:       # un «Rifai» chiesto e mai cominciato (report aperto in Word) si lascia perdere
+            elif old.get("richiesto") == "trascrizione":    # «Rifai da capo» mai cominciato: si lascia perdere
+                writable(d)
                 runner.write_record(d, richiesto="")
         self.launch(d, rec, runner.job_args(rec, d, redo=redo))
 

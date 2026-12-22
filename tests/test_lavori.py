@@ -166,6 +166,9 @@ def test_nuova_richiesta_dopo_un_rifai_bloccato() -> None:
     (w / "lavoro.json").write_text(json.dumps({**rec, "rifai": "trascrizione"}), "utf-8")
     job("k", redo="blocchi")
     assert CALLS[0] == "trascrizione", "cancellazione già cominciata: si finisce"
+    (w / "lavoro.json").write_text(json.dumps({**rec, "cambiato": "nomi"}), "utf-8")
+    job("k", redo="blocchi")
+    assert CALLS == ["nomi", "blocco", "report", "verifica"], "chi registra cambiato: vale comunque"
 
 
 def test_chi_registra_cambiato() -> None:

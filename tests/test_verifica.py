@@ -137,7 +137,7 @@ def test_minuti_codici_e_orari() -> None:
     for text, quote in (("Minimo 10 pompe, circa 10", q.format("dieci")), ("Non 14 ma 10 pompe", "e parte lunedì alle 14 e 30"),
                         ("Dieci pompe", "[0:12:10] Persona A: " + q.format("dieci"))):
         assert one(testo=text, citazione=quote) == "correggere", text
-    assert verifica.codici("I 4 ventilatori, A 12 m, DA 6 a 8") == set()
+    assert verifica.codici("I 4 ventilatori, 12 m") == set() and verifica.codici("il quadro B 3, scala E 2") == {"b3", "e2"}
     assert verifica.codici("minimo 12, non 18, 40 cm, 5 kg/m2, ABCD 7, G16, AB_123") == {"abcd7", "g16", "ab123"}
     assert one(testo="Si parte alle 14:30", citazione="e parte lunedì alle 14 e 30") == "correggere"
     assert one(testo="Si parte alle 15:30", citazione="e parte lunedì alle 14 e 30") == "da_verificare"

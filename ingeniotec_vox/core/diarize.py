@@ -54,6 +54,7 @@ LIT_MINE, LIT_OTHERS = 0.4, 0.6     # quota di fotogrammi con un riquadro eviden
                         # il riquadro di chi registra non si evidenzia mai, quello degli altri quasi sempre
 LOUD_GAP = 4.0          # dB: di tanto chi registra deve superare gli altri nel microfono per essere certo
 PRINT_MIN = 0.40        # somiglianza minima con l'impronta salvata di chi registra …
+PRINT_SURE = 0.60       # … e per dare per certo che una voce sia la sua (di solito 0,85-0,98; un altro fino a 0,58)
 PRINT_MARGIN = 0.10     # … e vantaggio sulla seconda voce per contare
 PRINT_FILE = "impronte.json"
 PRINT_KEEP = 10         # l'impronta salvata è la media delle ultime ~10 call
@@ -313,7 +314,7 @@ def pick_recorder(stats: dict, saved=None) -> tuple:
     sims = {lab: float(stats[lab]["centro"] @ saved) for lab in labs} if saved is not None else {}
     if len(labs) == 1:
         lab = labs[0]
-        if sims and sims[lab] < PRINT_MIN:
+        if sims and sims[lab] < PRINT_SURE:
             return lab, True, (f"una sola voce nel microfono, poco simile all'impronta salvata "
                                f"di chi registra ({sims[lab]:.2f})")
         return lab, False, "una sola voce nel microfono" + (f" (impronta {sims[lab]:.2f})" if sims else "")
@@ -325,9 +326,9 @@ def pick_recorder(stats: dict, saved=None) -> tuple:
         return loud[0], not loud_ok, why_loud + ("" if loud_ok else ", poco più delle altre")
     near = sorted(labs, key=sims.get, reverse=True)
     margin = sims[near[0]] - sims[near[1]]
-    print_ok = sims[near[0]] >= PRINT_MIN and margin >= PRINT_MARGIN
+    print_ok = sims[near[0]] >= PRINT_SURE and margin >= PRINT_MARGIN
     why_print = f"la più simile all'impronta salvata ({sims[near[0]]:.2f}, +{margin:.2f})"
-    if max(sims.values()) < PRINT_MIN:
+    if max(sims.values()) < PRINT_SURE:
         return loud[0], True, f"{why_loud}, ma nessuna voce del microfono somiglia all'impronta salvata"
     if near[0] == loud[0]:
         return loud[0], not (loud_ok or print_ok), f"{why_loud} e {why_print}"
@@ -524,7 +525,7 @@ def _alone(emb, weights, threshold: float, saved) -> bool:
     talk = {g: float(weights[lab == g].sum()) for g in set(lab.tolist())}
     top = max(talk, key=talk.get)
     return talk[top] >= 0.85 * sum(talk.values()) and \
-        float(_centroid(emb[lab == top], weights[lab == top]) @ saved) >= PRINT_MIN
+        float(_centroid(emb[lab == top], weights[lab == top]) @ saved) >= PRINT_SURE
 
 
 def choose_mic(verdicts: dict, units: list, emb, weights, saved=None, lights=None) -> tuple:
@@ -548,7 +549,7 @@ def choose_mic(verdicts: dict, units: list, emb, weights, saved=None, lights=Non
         # come da guida: si usa sempre. Solo se i riquadri dicono l'opposto (accesi quando parla lei, spenti
         # quando parlano gli altri) la traccia può essere l'audio della riunione: allora il nome è incerto
         if saved is not None and said[first].any() and \
-                float(_centroid(emb[said[first]], weights[said[first]]) @ saved) >= PRINT_MIN:
+                float(_centroid(emb[said[first]], weights[said[first]]) @ saved) >= PRINT_SURE:
             return first, False, ""
         mine = lit(said[first])
         others = lit(verdicts[first] == 0) if mine is not None and mine >= LIT_OTHERS else None
@@ -559,7 +560,7 @@ def choose_mic(verdicts: dict, units: list, emb, weights, saved=None, lights=Non
     if saved is not None:
         sims = {k: float(_centroid(emb[m], weights[m]) @ saved) if m.any() else -1.0 for k, m in said.items()}
         best = max(sims, key=sims.get)
-        if sims[best] >= PRINT_MIN and sims[best] - max(s for k, s in sims.items() if k != best) >= PRINT_MARGIN:
+        if sims[best] >= PRINT_SURE and sims[best] - max(s for k, s in sims.items() if k != best) >= PRINT_MARGIN:
             return best, False, f"microfono sulla traccia {best} (impronta {sims[best]:.2f})"
     rate = {k: r for k, r in ((k, lit(m)) for k, m in said.items()) if r is not None}
     left = [k for k in verdicts if rate.get(k, 0.0) < LIT_OTHERS]       # le altre sono dei partecipanti
@@ -655,10 +656,11 @@ def diarize(audio: Path, segments: list[dict], threshold: float = THRESHOLD,
         for lab in mic_labs:
             m = mic_idx[labels[mic_idx] == lab]
             stats[lab] = {"db": float(np.median(level[m])), "centro": _centroid(emb[m], weights[m])}
-        if copy:        # in una copia di tutto l'audio il volume non dice chi è vicino al microfono
-            for s in stats.values():
-                s["db"] = 0.0
-        rec_lab, incerta, motivo = pick_recorder(stats, saved_print)
+        # in una copia di tutto l'audio il volume non dice chi è vicino al microfono
+        judged = {k: {**s, "db": 0.0} for k, s in stats.items()} if copy else stats
+        rec_lab, incerta, motivo = pick_recorder(judged, saved_print)
+        if copy:
+            motivo = motivo.replace("la più forte nel microfono (+0.0 dB) e ", "")
         mic_info.update(incerta=incerta or forced, scelta=motivo + (f"; {why}" if forced else ""),
                         impronta_salvata=saved_print is not None)
 

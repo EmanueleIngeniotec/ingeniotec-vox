@@ -94,8 +94,10 @@ def codici(text: str) -> set[str]:
     text = re.sub(r"[²³]", "", text)
     found = re.findall(r"(?<![A-Za-z0-9])(?:[A-Z]{1,6}[ _-]?\d[\dA-Za-z]*|[A-Za-z]{1,6}\d[\dA-Za-z]*)", text)
     # «I 4 ventilatori», «DA 12 m»: una parola a inizio frase o in maiuscolo, non una sigla
+    first = re.match(r"\W*(?:[AEIO]|D[AI]|AL|IL|IN|LA|LE|SU|UN|CON|PER|NON|ORE) \d\w*", text)
+    opening = re.sub(r"\W", "", first[0]) if first else None
     return {re.sub(r"[\s_-]", "", _plain(c)) for c in found if not re.fullmatch(r"[mck]?m[23]", c)
-            and not re.match(r"(?:A|E|I|O|AL|DA|DI|IL|IN|LA|LE|SU|UN|DAL|DEL|DAI|DEI|CON|PER|TRA|FRA|NON|ORE)[ ]", c)}
+            and re.sub(r"\W", "", c) != opening}
 
 
 def numeri(text: str) -> set[float]:
