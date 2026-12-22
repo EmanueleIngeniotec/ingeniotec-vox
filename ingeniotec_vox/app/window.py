@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QFileDialog, 
                                QVBoxLayout, QWidget)
 
 from .. import REPO_URL, __version__
+from ..core.env_check import SETUP_SCRIPT, UPDATE_CHECK
 from . import nomi, runner, supporto
 from .runner import ERRORS, PHASES, Runner
 from .theme import THEMES, apply_style, col, qcol, saved_theme
@@ -104,6 +105,9 @@ class MainWindow(QMainWindow):
         self.update_ready.connect(self._show_update)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
+        self.claude_proc: subprocess.Popen | None = None    # finestra blu di installazione/aggiornamento
+        self.claude_timer = QTimer(self)
+        self.claude_timer.timeout.connect(self._claude_script_done)
         self.resize(980, 860)
         self._mode_changed()
         self.refresh_jobs()
@@ -281,9 +285,13 @@ class MainWindow(QMainWindow):
         self.login_btn = QPushButton("Installa e collega Claude")
         self.login_btn.clicked.connect(self._claude_login)
         self.login_btn.hide()
+        self.claude_update_btn = QPushButton("Aggiorna Claude")
+        self.claude_update_btn.clicked.connect(self._claude_update)
+        self.claude_update_btn.hide()
         recheck = QPushButton("Ricontrolla")
         recheck.clicked.connect(self.run_checks)
         eb.addWidget(self.login_btn)
+        eb.addWidget(self.claude_update_btn)
         eb.addStretch(1)
         eb.addWidget(recheck)
         el.addLayout(eb)
@@ -448,22 +456,45 @@ class MainWindow(QMainWindow):
             mark = f"<span style='color:{col('ok')}'>✔</span>" if ch.ok else (
                 f"<span style='color:{col('error')}'>✖</span>" if ch.blocking
                 else f"<span style='color:{col('warn')}'>!</span>")
-            rows.append(f"{mark}&nbsp; <b>{ch.name}</b>: {ch.message}")
+            title = "" if ch.name == UPDATE_CHECK else f"<b>{ch.name}</b>: "
+            rows.append(f"{mark}&nbsp; {title}{ch.message}")
         self.env_label.setText("<br>".join(rows))
         self.env_ok = all(ch.ok or not ch.blocking for ch in checks)
         claude_bad = any(ch.name == "Claude Code" and not ch.ok for ch in checks)
         self.login_btn.setVisible(claude_bad)
+        self.claude_update_btn.setVisible(not claude_bad and any(ch.name == UPDATE_CHECK for ch in checks))
         self.env_box.setTitle("Controllo del PC" + ("" if self.env_ok else " – da sistemare"))
         self._validate()
 
     def _claude_login(self) -> None:
-        from ..core.env_check import SETUP_SCRIPT
-        subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                          str(SETUP_SCRIPT)], creationflags=subprocess.CREATE_NEW_CONSOLE)
+        self._claude_script()
         QMessageBox.information(self, "Installa e collega Claude",
                                 "Si è aperta una finestra blu: se serve installa Claude Code, poi "
-                                "apre il browser per accedere con "
-                                "l'account aziendale, poi chiudila e premi «Ricontrolla».")
+                                "apre il browser per accedere con l'account aziendale. Quando ha "
+                                "finito chiudila: Vox ricontrolla da solo.")
+
+    def _claude_update(self) -> None:
+        if self.runner and self.runner.running():
+            QMessageBox.information(self, "Aggiorna Claude", "C'è un lavoro in corso che usa Claude: "
+                                    "aggiornalo quando ha finito.")
+            return
+        self._claude_script("-Aggiorna")
+
+    def _claude_script(self, *args: str) -> None:
+        """Lancia lo script di Claude nella sua finestra e, quando si chiude, ricontrolla il PC."""
+        if self.claude_proc is not None and self.claude_proc.poll() is None:
+            QMessageBox.information(self, "Claude", "La finestra blu di Claude è già aperta: "
+                                    "seguila fino alla fine, poi chiudila.")
+            return
+        self.claude_proc = subprocess.Popen(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SETUP_SCRIPT), *args],
+            creationflags=subprocess.CREATE_NEW_CONSOLE)
+        self.claude_timer.start(1000)
+
+    def _claude_script_done(self) -> None:
+        if self.claude_proc is None or self.claude_proc.poll() is not None:
+            self.claude_timer.stop()
+            self.run_checks()
 
     # ------------------------------------------------------------------ lavori recenti
     def out_root(self) -> Path:

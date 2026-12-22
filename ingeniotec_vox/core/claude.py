@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from .env_check import CREATE_NO_WINDOW, claude_exe
+from .env_check import CREATE_NO_WINDOW, claude_exe, claude_version
 
 
 class ClaudeError(RuntimeError):
@@ -42,12 +42,51 @@ class ClaudeResult:
     cost_usd: float | None
     duration_ms: int | None
     raw: dict
+    model: str = ""         # modello che ha davvero risposto (es. «claude-opus-5-6»)
 
 
 # Fissati qui, non presi dalle impostazioni di Claude Code del PC: stessi risultati per tutti.
-# "opus" = ultimo Opus disponibile.
+# "opus" è un nome generico: Claude Code lo traduce nell'Opus più recente che conosce, quindi non va
+# mai scritto qui un numero di versione. Se Claude Code è vecchio, è vecchio anche l'Opus: il
+# modello che risponde finisce nel log (`log_model`) e `env_check` propone di aggiornare.
 MODEL = "opus"
-EFFORT = "medium"
+EFFORT = "high"
+# variabili che prevalgono su --model e --effort: tolte dall'ambiente di Claude Code
+OVERRIDES = ("ANTHROPIC_DEFAULT_OPUS_MODEL", "CLAUDE_CODE_EFFORT_LEVEL")
+# niente impostazioni, CLAUDE.md, skill e server MCP dell'utente: con il report non c'entrano, ne
+# cambierebbero lo stile da un PC all'altro e pesano (78.000 token a richiesta invece di 3.400)
+ISOLATED = ["--setting-sources", "", "--strict-mcp-config"]
+
+
+def _env() -> dict:
+    return {k: v for k, v in os.environ.items() if k.upper() not in OVERRIDES}
+
+
+def answering_model(raw: dict) -> str:
+    """Modello che ha scritto la risposta: quello con il costo più alto in `modelUsage` (Claude Code
+    può usarne anche uno piccolo per compiti di servizio)."""
+    usage = raw.get("modelUsage") or {}
+    if not usage:
+        return ""
+    return max(usage, key=lambda m: ((usage[m] or {}).get("costUSD") or 0,
+                                     (usage[m] or {}).get("outputTokens") or 0))
+
+
+def log_model(job, res: "ClaudeResult") -> None:
+    """Modello, effort e versione di Claude Code nel log e in `lavoro.json`, una volta per modello."""
+    if not res.model:
+        return
+    with _lock:
+        seen = job.__dict__.setdefault("claude_models", [])
+        if res.model in seen:
+            return
+        seen.append(res.model)
+    version = claude_version()
+    job.log(f"  Claude: modello {res.model}, effort {EFFORT}, Claude Code {version or '?'}")
+    if MODEL not in res.model:
+        job.log(f"  ATTENZIONE: ha risposto {res.model} invece di un modello {MODEL}: il report può "
+                "essere meno preciso. Aggiorna Claude dal «Controllo del PC» di Vox.")
+    job.record(modello=", ".join(seen), effort=EFFORT, claude_code=version)
 
 
 THRESHOLD = 0.90            # quota del limite oltre la quale non partono altre richieste
@@ -140,6 +179,7 @@ def run(prompt: str, *, schema: dict | None = None, system_prompt: str | None = 
             raise exc
     # stream-json: oltre al risultato arrivano gli eventi sui limiti del piano
     args = [exe, "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+            *ISOLATED,
             "--tools", ",".join(tools or [])]
     if tools:
         args += ["--allowedTools", ",".join(tools)]
@@ -157,7 +197,7 @@ def run(prompt: str, *, schema: dict | None = None, system_prompt: str | None = 
     try:
         proc = subprocess.run(args, input=prompt, capture_output=True, text=True,
                               encoding="utf-8", errors="replace", timeout=timeout,
-                              cwd=cwd, creationflags=CREATE_NO_WINDOW)
+                              cwd=cwd, env=_env(), creationflags=CREATE_NO_WINDOW)
     except subprocess.TimeoutExpired as exc:
         raise ClaudeError(f"Claude non ha risposto entro {timeout} s.") from exc
 
@@ -195,4 +235,5 @@ def run(prompt: str, *, schema: dict | None = None, system_prompt: str | None = 
         cost_usd=raw.get("total_cost_usd"),
         duration_ms=raw.get("duration_ms"),
         raw=raw,
+        model=answering_model(raw),
     )

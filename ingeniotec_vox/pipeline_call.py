@@ -226,13 +226,14 @@ def apply_corrections(job: Job, segments: list[dict], voci: dict, corr: dict) ->
 
 
 def ask(job: Job, prof: Profile, step: str, label: str, values: dict,
-        tools: list[str] | None = None, timeout: int = 1200) -> dict:
+        tools: list[str] | None = None, timeout: int = 1800) -> dict:
     prompt = prof.prompt(step, **values)
     for attempt in (1, 2):
         try:
             res = claude.run(prompt, schema=prof.schema(step), system_prompt=prof.system(),
                              tools=tools, add_dirs=[job.work] if tools else None,
                              cwd=job.work, timeout=timeout)
+            claude.log_model(job, res)
             if res.data is None:
                 raise claude.ClaudeError("Claude non ha restituito il risultato strutturato.")
             job.log(f"  {label}: risposta di Claude in {(res.duration_ms or 0) / 1000:.0f} s")

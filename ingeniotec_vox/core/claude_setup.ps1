@@ -2,6 +2,8 @@
 # Gira sempre come l'utente che userà Vox (Claude Code si installa per utente):
 # lo lancia setup.exe ("come l'utente originale") oppure Vox al primo avvio.
 # Uso: powershell -NoProfile -ExecutionPolicy Bypass -File claude_setup.ps1
+# Con -Aggiorna porta Claude Code all'ultima versione (pulsante «Aggiorna Claude»).
+param([switch]$Aggiorna)
 $ErrorActionPreference = "Continue"
 try { $Host.UI.RawUI.WindowTitle = "Ingeniotec Vox - Claude Code" } catch {}
 
@@ -23,10 +25,79 @@ function Stop-Here($code) {
     exit $code
 }
 
-Write-Host "Ingeniotec Vox - preparazione di Claude Code" -ForegroundColor Cyan
-Write-Host ""
+function Get-ClaudeVersion($exe) {
+    try { return ((& $exe --version 2>$null | Out-String).Trim() -split "\s+")[0] } catch { return "" }
+}
+
+# File reale di Claude Code: WinGet mette nel PATH un collegamento
+function Get-RealPath($path) {
+    try {
+        $i = Get-Item -LiteralPath $path -ErrorAction Stop
+        if ($i.LinkType -and $i.Target) { return [string](@($i.Target)[0]) }
+        return $i.FullName
+    } catch { return $path }
+}
+
+function Update-Claude($exe) {
+    $real = Get-RealPath $exe
+    $prima = Get-ClaudeVersion $exe
+    Write-Host "Ingeniotec Vox - aggiornamento di Claude" -ForegroundColor Cyan
+    Write-Host ""
+    Write-Host "Versione installata: $prima"
+
+    # Windows non sostituisce un programma aperto. Si guarda solo questo claude.exe, non l'app
+    # Claude (altro programma con lo stesso nome), e non si chiude niente da soli.
+    while ($true) {
+        $aperti = @(Get-Process claude -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $real })
+        if ($aperti.Count -eq 0) { break }
+        Write-Host ""
+        Write-Host "Claude è aperto in un'altra finestra e non si può aggiornare mentre è in uso." -ForegroundColor Yellow
+        Write-Host "Chiudi le altre finestre di Claude (finisci prima quello che stavi facendo)."
+        $r = Read-Host "Poi premi Invio qui per riprovare, oppure scrivi N per lasciar perdere"
+        if ($r -match "^\s*[nN]") { Write-Host "Aggiornamento rimandato: Vox funziona lo stesso."; Stop-Here 3 }
+    }
+
+    Write-Host "Cerco e scarico l'ultima versione: può volerci qualche minuto, non chiudere questa finestra..."
+    Write-Host ""
+    $global:LASTEXITCODE = 0
+    if ($real -like "*\WinGet\*") {
+        & winget upgrade --id Anthropic.ClaudeCode --exact --accept-source-agreements --accept-package-agreements --disable-interactivity
+        # 0x8A15002B: nessun aggiornamento, è già l'ultima versione
+        $ok = ($LASTEXITCODE -eq 0) -or ($LASTEXITCODE -eq -1978335189)
+    } elseif ($real -like "*\npm\*" -or $real -like "*.cmd" -or $real -like "*.ps1") {
+        & npm install -g "@anthropic-ai/claude-code@latest"
+        $ok = $LASTEXITCODE -eq 0
+    } else {
+        & $exe update
+        $ok = $LASTEXITCODE -eq 0
+    }
+    $codice = $LASTEXITCODE
+
+    $exe = Find-Claude
+    $dopo = if ($exe) { Get-ClaudeVersion $exe } else { "" }
+    Write-Host ""
+    if ($ok -and $dopo) {
+        $dir = Join-Path $env:LOCALAPPDATA "Ingeniotec Vox"
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        Set-Content -LiteralPath (Join-Path $dir "claude_aggiornato.txt") -Value $dopo -Encoding UTF8
+        if ($dopo -eq $prima) { Write-Host "Claude era già all'ultima versione disponibile ($dopo)." -ForegroundColor Green }
+        else { Write-Host "Claude è passato dalla versione $prima alla $dopo." -ForegroundColor Green }
+        Write-Host "Fatto: ora puoi chiudere questa finestra." -ForegroundColor Green
+        Stop-Here 0
+    }
+    $msg = "Ingeniotec Vox: non riesco ad aggiornare Claude Code su questo PC ($env:COMPUTERNAME). " +
+           "Versione installata: $prima. Percorso: $real. Codice di errore: $codice. " +
+           "Si può aggiornare Claude Code all'ultima versione? Istruzioni: https://code.claude.com/docs/en/setup"
+    Write-Host "L'aggiornamento non è riuscito. Vox funziona lo stesso con la versione che c'è." -ForegroundColor Yellow
+    Write-Host "Controlla la connessione a internet e riprova. Se non va, manda questo messaggio all'IT:"
+    Write-Host ""
+    Write-Host $msg
+    try { Set-Clipboard -Value $msg; Write-Host ""; Write-Host "(è già copiato: nella mail premi Ctrl+V)" } catch {}
+    Stop-Here 4
+}
 
 $exe = Find-Claude
+if ($Aggiorna -and $exe) { Update-Claude $exe }
 if ($exe) {
     Write-Host "Claude Code è già installato: $exe"
 } else {

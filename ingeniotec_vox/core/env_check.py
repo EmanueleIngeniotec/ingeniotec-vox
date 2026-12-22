@@ -8,12 +8,15 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import cuda_dll
 
 MIN_FREE_GB = 10
+CLAUDE_MAX_DAYS = 45        # Claude Code installato da più tempo: si propone di aggiornarlo
+UPDATE_CHECK = "Aggiornamento di Claude"
 CREATE_NO_WINDOW = 0x08000000
 
 
@@ -71,14 +74,57 @@ def claude_exe() -> str | None:
     return str(p) if p.exists() else None
 
 
+def claude_version() -> str:
+    """Versione di Claude Code installata («» se non si legge)."""
+    exe = claude_exe()
+    if not exe:
+        return ""
+    try:
+        r = _run([exe, "--version"])
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip().split()[0] if r.returncode == 0 and r.stdout.strip() else ""
+
+
+def _update_stamp() -> Path:
+    """Scritto da `claude_setup.ps1 -Aggiorna` quando Claude è all'ultima versione disponibile."""
+    return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Ingeniotec Vox" / "claude_aggiornato.txt"
+
+
+def claude_age_days(exe: str | None = None) -> float | None:
+    """Giorni dall'ultima installazione o dall'ultimo aggiornamento di Claude Code. Conta l'età e non
+    un numero di versione minimo, che scritto qui diventerebbe vecchio a sua volta."""
+    exe = exe or claude_exe()
+    if not exe:
+        return None
+    times = []
+    for p in (Path(exe), _update_stamp()):
+        try:
+            times.append(p.stat().st_mtime)
+        except OSError:
+            pass
+    return max(0.0, (time.time() - max(times)) / 86400) if times else None
+
+
+def check_claude_update() -> Check | None:
+    """Avviso non bloccante, per utenti non tecnici, se Claude Code non si aggiorna da molto."""
+    age = claude_age_days()
+    if age is None or age <= CLAUDE_MAX_DAYS:
+        return None
+    return Check(UPDATE_CHECK, False,
+                 "<b>Claude va aggiornato.</b> Vox scrive i report con Claude, un programma a parte che "
+                 "va aggiornato ogni tanto: con una versione vecchia i report possono essere meno "
+                 "precisi. Premi «Aggiorna Claude»: ci pensa Vox, servono un paio di minuti e internet. "
+                 "I tuoi lavori e il tuo account restano come sono.", blocking=False)
+
+
 def check_claude() -> Check:
     exe = claude_exe()
     if not exe:
         return Check("Claude Code", False,
                      "Claude Code non è installato. Premere «Installa e collega Claude» "
                      "(serve internet).")
-    r = _run([exe, "--version"])
-    version = r.stdout.strip().split()[0] if r.returncode == 0 and r.stdout.strip() else "?"
+    version = claude_version() or "?"
     r = _run([exe, "auth", "status"])
     try:
         status = json.loads(r.stdout)
@@ -116,4 +162,5 @@ def check_disk(path: Path) -> Check:
 
 
 def run_all(output_dir: Path) -> list[Check]:
-    return [check_gpu(), check_claude(), check_word(), check_disk(output_dir)]
+    checks = [check_gpu(), check_claude(), check_claude_update(), check_word(), check_disk(output_dir)]
+    return [c for c in checks if c]
