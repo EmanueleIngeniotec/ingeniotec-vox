@@ -240,6 +240,29 @@ def test_nel_log_niente_testo_del_report() -> None:
     assert "«da verificare»: 1 in questo report" in log, "la riga «Affidabilità» lo dice"
 
 
+def test_letture_dei_nomi() -> None:
+    from ingeniotec_vox.core.jobs import Job
+    answers = []
+
+    def ask(job_, prof, step, label, values, **k):
+        return {"piattaforma": "Microsoft Teams", "titolo_finestra": "", "descrizione_video": "",
+                "partecipanti": [{"nome": n, "note": ""} for n in answers.pop(0)]}
+    j, old = Job(TMP / "letture", echo=lambda *_: None), pc.ask
+    pc.ask = ask
+    try:
+        good, bad = ["Anna Verdi", "Carlo Rossi"], ["Anna Verdi", "Carlo Bossi"]
+        for reads, people, doubt in (([good, good], good, []), ([good, [], good], good, []),
+                                     ([good, bad, good], good, []), ([[], [], [], []], [], []),
+                                     ([good, ["Anna Verdi"], good], good, []),
+                                     ([good, [], [], []], good, good)):
+            answers[:] = [list(x) for x in reads]
+            res = pc.read_people(j, None, "")
+            assert ([p["nome"] for p in res["partecipanti"]], res["dubbi"]) == (people, doubt), (reads, res)
+            assert not answers, "tante letture quante servono"
+    finally:
+        pc.ask = old
+
+
 def test_nessuno_parla() -> None:
     N["frasi"] = 0
     try:

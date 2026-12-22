@@ -52,6 +52,28 @@ def test_mai_a_meta_parola() -> None:
     assert all(x[1] != 2.6 for x in u), u
 
 
+def test_nomi_letti_piu_volte() -> None:
+    from ingeniotec_vox.core import partecipanti as pa
+
+    def r(*names):
+        return [{"nome": n, "note": ""} for n in names]
+    a, b, c = r("Carlo Rossi", "Anna Verdi"), r("Carlo Bossi", "Anna Verdi"), r("Anna Verdi", "Rossi Carlo")
+    out, doubt = pa.unisci([a, b, c])
+    assert [p["nome"] for p in out] == ["Carlo Rossi", "Anna Verdi"] and doubt == [], (out, doubt)
+    out, doubt = pa.unisci([a, b, r("Carlo Tossi", "Anna Verdi")])
+    assert len(out) == 2 and doubt == [out[0]["nome"]], "tre grafie diverse: dubbio"
+    out, doubt = pa.unisci([r("Carlo"), r("Carlo Rossi"), r("Carlo Rossi")])
+    assert [p["nome"] for p in out] == ["Carlo Rossi"] and not doubt
+    out, doubt = pa.unisci([r("Andrea Ese…"), r("Andrea Esempino"), r("Andrea Ese…")])
+    assert len(out) == 1 and not doubt, out
+    out, _ = pa.unisci([r("Marco Neri", "Marco Verdi"), r("Marco Neri", "Marco Verdi")])
+    assert len(out) == 2, "due persone con lo stesso nome restano due"
+    out, doubt = pa.unisci([r("GB", "Anna Verdi", "Marco Neri"), [], r("Anna Verdi")])
+    assert [p["nome"] for p in out] == ["Anna Verdi", "Marco Neri"] and doubt == ["Marco Neri"], (out, doubt)
+    out, doubt = pa.unisci([[], r("Anna Verdi"), r("Anna Verdi")])
+    assert [p["nome"] for p in out] == ["Anna Verdi"] and not doubt
+
+
 def test_riquadro_quasi_mai_acceso() -> None:
     """Teams, una sola traccia: la voce di chi registra ha il riquadro acceso di rado, il suo nome non è certo."""
     diar = {"voci": [{"id": "V1", "secondi": 60}, {"id": "V2", "secondi": 60}],

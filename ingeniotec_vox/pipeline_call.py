@@ -18,8 +18,8 @@ from datetime import datetime
 from pathlib import Path
 
 from . import __version__
-from .core import (affidabilita, claude, diarize, env_check, frames, ingresso, rubrica as rub, transcribe,
-                   verifica)
+from .core import (affidabilita, claude, diarize, env_check, frames, ingresso, partecipanti, rubrica as rub,
+                   transcribe, verifica)
 from .core.jobs import RECORD, Job
 from .core.quando import quando
 from .docs import call_report, pdf
@@ -599,7 +599,11 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
         mic = job.load("voci.json").get("microfono", {})
         alone = not mic.get("chi_registra") and "meet" not in meta["piattaforma"].lower() and bool(fr) \
             and not job.has(CORREZIONI)
-    affid = affidabilita.valuta(entry, tr, copertura, chi_registra_ignoto=alone)
+    # nomi letti in modo diverso dalle varie letture, se non li conferma la rubrica o una correzione a mano
+    doubt = [rub.completo(n, book, labels) for n in part.get("dubbi", [])]
+    doubt = [n for n in doubt if n not in known and n not in manual and n != recorder
+             and any(p["nome"] == n for p in rep["partecipanti"])]
+    affid = affidabilita.valuta(entry, tr, copertura, chi_registra_ignoto=alone, nomi_dubbi=doubt)
     rep = check_report(job, prof, rep, tr, context, names_notes, book, affid, known)
     job.log(f"  affidabilità {affidabilita.testo(affid)}")
     job.record(affidabilita=affid)
@@ -646,15 +650,25 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
 
 
 def read_people(job: Job, prof: Profile, frame_list: str) -> dict:
-    """Partecipanti dai fotogrammi. A volte Claude descrive i riquadri ma lascia vuoto l'elenco: in una
-    riunione riconosciuta si chiede una seconda volta."""
-    res = ask(job, prof, "partecipanti", "partecipanti", {"fotogrammi": frame_list}, tools=["Read"])
-    if not res["partecipanti"] and res["piattaforma"].strip():
-        job.log("  nessun partecipante nell'elenco: seconda lettura")
-        again = ask(job, prof, "partecipanti", "partecipanti (seconda lettura)",
-                    {"fotogrammi": frame_list}, tools=["Read"])
-        res = again if again["partecipanti"] else res
-    return res
+    """Partecipanti dai fotogrammi, con due letture indipendenti e altre due al massimo se non concordano: un cognome
+    letto male in un riquadro piccolo uscirebbe nel report come certo (`core/partecipanti.py`). Copre anche
+    il caso in cui Claude descrive i riquadri ma lascia vuoto l'elenco."""
+    def read(k: int) -> dict:
+        return ask(job, prof, "partecipanti", f"partecipanti, lettura {k}", {"fotogrammi": frame_list}, tools=["Read"])
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        reads = list(pool.map(read, (1, 2)))
+
+    people, doubt = partecipanti.unisci([r["partecipanti"] for r in reads])
+    seen = any(r["piattaforma"].strip() or r["partecipanti"] for r in reads)       # si vede una riunione
+    while seen and len(reads) < 4 and (doubt or not people):
+        job.log("  le letture dei nomi non bastano o non coincidono: un'altra")
+        reads.append(read(len(reads) + 1))
+        people, doubt = partecipanti.unisci([r["partecipanti"] for r in reads])
+    if doubt:
+        job.log(f"  {len(doubt)} nomi letti con poca sicurezza")
+    base = max(reads, key=lambda r: len(r["partecipanti"]))
+    return {**base, "partecipanti": people, "dubbi": doubt}
 
 
 def check_report(job: Job, prof: Profile, rep: dict, tr: dict, context: str, names: str, book: dict,

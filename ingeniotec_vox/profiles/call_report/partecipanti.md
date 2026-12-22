@@ -6,7 +6,7 @@ Se un fotogramma ha «schermo N», la registrazione riprendeva più monitor affi
 
 Compito:
 1. Guarda i fogli di anteprima con lo strumento Read.
-2. Individua i fotogrammi in cui si vede la griglia dei partecipanti o i riquadri con i nomi (Teams/Meet). Apri a piena risoluzione i 2–4 più leggibili e leggi i nomi scritti nei riquadri.
+2. Individua i fotogrammi in cui si vede la griglia dei partecipanti o i riquadri con i nomi (Teams/Meet). Apri a piena risoluzione i 2–4 più leggibili e leggi i nomi scritti nei riquadri, lettera per lettera: un cognome si copia com'è scritto, non si completa con uno più comune. Se una lettera non è chiara, confronta un altro fotogramma.
 3. Restituisci i partecipanti con il nome esattamente come compare (togli prefissi tecnici come "EXT" solo nel campo `nome`, segnalali in `note`), la piattaforma usata e il titolo della riunione se è visibile nella barra della finestra.
 4. In `descrizione_video` descrivi in 2–3 frasi cosa si vede nel video (es. "disegni CAD condivisi su AutoCAD, poi un documento Word, alla fine la griglia dei partecipanti").
 
