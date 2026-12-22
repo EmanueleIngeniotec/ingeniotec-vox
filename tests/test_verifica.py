@@ -162,6 +162,16 @@ def test_titoli() -> None:
     assert r["argomenti"][0]["titolo"] == "Sezione dei cavi" and r["titolo"] == "Prova"
 
 
+def test_punto_indicato_sullo_schermo() -> None:
+    segs = [{"start": 100, "end": 104, "text": "quest'area blu è la reception"},
+            {"start": 105, "end": 109, "text": "la scala la lasciamo lì in"}, {"start": 109, "end": 111, "text": "mezzo così si gira intorno"}]
+    assert verifica.indicato("Scala in mezzo all'area blu (min. 0:01:45)", segs) == "0:01:45 «lì in mezzo»"
+    assert verifica.indicato("Scala al centro dell'area blu", segs), "la sintesi non ha minuto"
+    assert not verifica.indicato("Scala nell'area blu (min. 0:01:45)", segs)
+    assert not verifica.indicato("Scale al centro (min. 0:20:00)", segs), "lontano"
+    assert not verifica.indicato("Una fascia laterale", segs), "un'altra posizione"
+
+
 def test_indizi_di_parole_mai_dette() -> None:
     seg = [{"start": 100, "end": 110, "text": "lì c'è un serbatoio, e poi quella parte blu"}]
     assert verifica.non_dette("Serbatoio esistente nell'area blu centrale (min. 0:01:45)", seg) == \

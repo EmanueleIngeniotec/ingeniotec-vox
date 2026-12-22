@@ -113,12 +113,19 @@ def available() -> bool:
 
 # ---------------------------------------------------------------- voci
 
+def glued(word: list) -> bool:
+    """Whisper divide «c'è» in « c» e «'è»: la seconda parte non comincia con uno spazio e non si stacca."""
+    return bool(word[2]) and not word[2][0].isspace()
+
+
 def _word_units(i: int, words: list) -> list[tuple[int, float, float]]:
     """Pezzi di ~`UNIT_SECONDS` tagliati tra una parola e l'altra, di preferenza alle pause."""
     out, a = [], 0
     for k in range(len(words)):
         length = words[k][1] - words[a][0]
         pause = words[k + 1][0] - words[k][1] if k + 1 < len(words) else 9.0
+        if k + 1 < len(words) and glued(words[k + 1]):
+            continue
         if k + 1 == len(words) or length >= UNIT_SECONDS or (pause >= PAUSE and length >= MIN_PIECE):
             out.append((i, words[a][0], max(words[k][1], words[a][0] + 0.05)))
             a = k + 1
@@ -236,7 +243,7 @@ def split_on_mic(units: list, segments: list[dict], mine, voice) -> list:
             a, b = int(w[0] * 10), max(int(w[0] * 10) + 1, int(round(w[1] * 10)))
             v = int(voice[a:b].sum())
             who = bool(mine[a:b].sum() * 2 >= v) if v else (runs[-1][0] if runs else None)
-            if runs and (runs[-1][0] == who or runs[-1][0] is None):
+            if runs and (runs[-1][0] == who or runs[-1][0] is None or glued(w)):
                 runs[-1] = [who if runs[-1][0] is None else runs[-1][0], runs[-1][1], w, runs[-1][3] + w[1] - w[0]]
             else:
                 runs.append([who, w, w, w[1] - w[0]])

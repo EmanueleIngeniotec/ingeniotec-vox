@@ -44,6 +44,14 @@ def test_chi_parla_al_microfono() -> None:
     assert diarize.mic_shares(others + me, me, units)[2] < 0.5, "la sola energia sbaglierebbe"
 
 
+def test_mai_a_meta_parola() -> None:
+    w = [[0, 1.6, " allora", .9], [2.0, 2.2, " c", .9], [2.6, 2.8, "'è", .9], [2.8, 4.4, " spazio", .9]]
+    assert diarize._word_units(0, w) == [(0, 0, 1.6), (0, 2.0, 4.4)]
+    mine = np.array([True] * 24 + [False] * 21)
+    u = diarize.split_on_mic([(0, 0, 4.4)], [seg("", 0, 4.4, parole=w)], mine, np.ones(45, bool))
+    assert all(x[1] != 2.6 for x in u), u
+
+
 def test_casse_vicine() -> None:
     """Eco a 3 dB sotto la riunione: gli altri restano gli altri, non diventano «?»."""
     sr, rng = ingresso.SAMPLE_RATE, np.random.default_rng(4)

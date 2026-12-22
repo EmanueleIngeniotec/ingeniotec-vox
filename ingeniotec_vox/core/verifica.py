@@ -198,6 +198,32 @@ def non_dette(text: str, segments: list[dict]) -> list[str]:
     return out
 
 
+# «lì in mezzo», «qui al centro»: chi parla indica lo schermo, e un riassunto lo attacca all'area nominata prima
+POSTI = [r"in mezzo|nel mezzo|al centro|in centro|central[ei]", r"a lato|di lato|lateral[ei]", r"in fondo", r"dietro",
+         r"davanti"]
+
+
+def indicato(text: str, segments: list[dict]) -> str:
+    """Le parole dette indicando lo schermo («lì in mezzo») dietro una posizione scritta nell'affermazione;
+    vuoto se la posizione non viene da lì. Senza minuto si guarda tutta la call (al massimo due casi)."""
+    kinds = [p for p in POSTI if re.search(rf"\b(?:{p})\b", text, re.I)]
+    if not kinds:
+        return ""
+    points = re.compile(r"\b(?:li|la|qui|qua|questa parte|quella parte)\s+(?:" + "|".join(kinds) + r")\b")
+    times = [t for t in map(_secs, re.findall(r"\d+:\d\d:\d\d", text)) if t is not None]
+    out = []
+    for k, s in enumerate(segments):
+        if times and not (s["end"] >= times[0] - PRIMA and s["start"] <= times[-1] + DOPO):
+            continue
+        own = _plain(s["text"])
+        m = points.search(own + " " + (_plain(segments[k + 1]["text"]) if k + 1 < len(segments) else ""))
+        if m and m.start() < len(own):
+            t = int(s["start"])
+            words = re.sub(r"^li ", "lì ", re.sub(r"^la ", "là ", m.group(0)))
+            out.append(f"{t // 3600}:{t // 60 % 60:02d}:{t % 60:02d} «{words}»")
+    return " e ".join(out[:2])
+
+
 # ---------------------------------------------------------------- applicazione
 
 def _mark(text: str) -> str:

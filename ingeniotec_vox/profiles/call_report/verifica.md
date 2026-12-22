@@ -9,6 +9,7 @@ Per ogni affermazione cerca nella trascrizione il punto da cui viene (il minuto 
 - **stato**: esistente, da rimuovere, nuovo, prima e dopo; «X viene sostituito da Y» non vuol dire che ci sono entrambi. Se il report scrive «esistente» o «da rimuovere» e nessuno l'ha detto, riscrivi l'affermazione senza quella parola. Ciò che si sta progettando è nuovo: «nuovo» in quel caso non si corregge;
 - **posizioni e colori** (centrale, laterale, a nord, area blu): solo se detti, e riferiti alla cosa giusta. Con «qui» o «lì in mezzo» chi parla indica lo schermo: non è detto che sia l'area nominata prima;
 - le parole tra [non detto vicino a questo minuto: …] vanno controllate una per una: se nessuno le ha dette, neppure con altre parole, riscrivi l'affermazione senza;
+- le affermazioni con [… chi parla indica lo schermo senza dire quale area]: se la posizione viene da quelle parole, togli il collegamento con l'area e riporta le parole dette, per esempio: «Dove Tizio indica «qui a lato» va la scala (punto indicato sullo schermo, da verificare)». Vale anche per la sintesi;
 - **scopo del lavoro**: incluso, escluso e a carico di chi, né più stretto né più largo di come è stato detto;
 - **elenchi**: controlla ogni voce da sola, con ciò che le viene attribuito; una voce sbagliata basta per correggere;
 - **coerenza**: confronta decisioni, azioni e punti aperti tra loro e con la sintesi; se due affermazioni si contraddicono, correggi quella che la trascrizione smentisce;

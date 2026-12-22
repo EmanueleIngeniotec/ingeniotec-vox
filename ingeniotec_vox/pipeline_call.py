@@ -643,7 +643,9 @@ def check_report(job: Job, prof: Profile, rep: dict, tr: dict, context: str, nam
 
     def line(k: str, v: str) -> str:
         odd = verifica.non_dette(v, tr["segments"])
-        return f"- [{k}] {v}" + (f" [non detto vicino a questo minuto: {', '.join(odd)}]" if odd else "")
+        point = verifica.indicato(v, tr["segments"])
+        return (f"- [{k}] {v}" + (f" [non detto vicino a questo minuto: {', '.join(odd)}]" if odd else "")
+                + (f" [a {point} chi parla indica lo schermo senza dire quale area]" if point else ""))
     try:
         res = job.step("verifica.json", "Verifica del report sulla trascrizione",
                        lambda: ask(job, prof, "verifica", "verifica", {
