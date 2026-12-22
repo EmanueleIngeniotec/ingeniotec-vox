@@ -19,7 +19,7 @@ Voci e campioni:
 {rubrica}
 Compito:
 1. Apri con lo strumento Read ogni foglio delle voci e ogni fotogramma intero indicato.
-2. Per riconoscere le persone, apri anche i fotogrammi in cui si vede la griglia dei partecipanti con i nomi (fogli di anteprima `fogli/foglio_*.jpg`, fotogrammi a piena risoluzione `fotogrammi/<id>_*.jpg`; elenco: {fotogrammi}). Nei riquadri piccoli il nome spesso non è scritto: riconosci la persona dal volto, dagli abiti e dallo sfondo confrontandola con la griglia. Un riquadro con le sole iniziali (camera spenta) si riconosce dalle iniziali.
+2. Per riconoscere le persone, apri anche i fotogrammi in cui si vede la griglia dei partecipanti con i nomi (percorsi esatti: {fotogrammi}). Nei riquadri piccoli il nome spesso non è scritto: riconosci la persona dal volto, dagli abiti e dallo sfondo confrontandola con la griglia. Un riquadro con le sole iniziali (camera spenta) si riconosce dalle iniziali.
 3. Per **ogni campione** di ogni voce indica in `campioni` il numero `n` e il `nome` della persona nel riquadro evidenziato, scritto esattamente come nell'elenco dei partecipanti. Lascia il nome vuoto se il riquadro non è riconoscibile o se il campione non mostra un riquadro di una persona. Valuta ogni campione da solo, senza uniformarlo agli altri della stessa voce: se una voce mostra persone diverse, deve risultare.
 4. Per ogni voce indica anche `nome` (la persona prevalente nei campioni; per una voce senza campioni, solo se dalle frasi è chiaro chi parla, es. si presenta o risponde quando viene chiamato per nome), `certezza` (alta, media, bassa) e `motivo` (una frase: cosa hai visto).
 

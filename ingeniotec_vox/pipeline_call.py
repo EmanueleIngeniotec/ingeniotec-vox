@@ -545,9 +545,9 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
     # 2. fotogrammi candidati e fogli di anteprima
     fr = job.step("fotogrammi.json", "Fotogrammi candidati",
                   lambda: frames.candidates(video, job.path("fotogrammi")))
-    job.step("fogli.json", "Fogli di anteprima",
-             lambda: frames.contact_sheets(fr, job.path("fotogrammi"), job.path("fogli")))
-    frame_list = ", ".join(frames.label(f) for f in fr)
+    sheets = job.step("fogli.json", "Fogli di anteprima",
+                      lambda: frames.contact_sheets(fr, job.path("fotogrammi"), job.path("fogli")))
+    frame_list = frames.listing(fr, sheets)
     n_screens = max((f.get("schermo", 1) for f in fr), default=1)
     if n_screens > 1:
         job.log(f"  registrazione con {n_screens} schermi affiancati: "

@@ -173,6 +173,13 @@ def label(f: dict) -> str:
     return f"{f['id']} ({f['min']}{where})"
 
 
+def listing(frames: list[dict], sheets: list[dict]) -> str:
+    """Elenco per Claude con il **nome esatto** di ogni file: può aprire i file ma non elencarli, e con
+    «f001_*.jpg» doveva indovinarli (metà delle letture dei nomi si arrendeva)."""
+    return ("fogli di anteprima " + ", ".join(f"`fogli/{s['file']}`" for s in sheets) + "; fotogrammi "
+            + ", ".join(f"{label(f)} `fotogrammi/{f['file']}`" for f in frames))
+
+
 def contact_sheets(frames: list[dict], frames_dir: Path, out_dir: Path) -> list[dict]:
     """Fogli di anteprima 4×3 con id e minuto su ogni miniatura."""
     from PIL import Image, ImageDraw, ImageFont

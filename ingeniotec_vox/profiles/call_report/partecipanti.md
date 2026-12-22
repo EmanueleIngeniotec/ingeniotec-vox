@@ -1,6 +1,6 @@
-Nella cartella di lavoro ci sono i fogli di anteprima della riunione (`fogli/foglio_*.jpg`, 12 miniature ciascuno, ogni miniatura ha in alto a sinistra l'id del fotogramma e il minuto) e i fotogrammi a piena risoluzione (`fotogrammi/<id>_*.jpg`).
+Nella cartella di lavoro ci sono i fogli di anteprima della riunione (12 miniature ciascuno, ogni miniatura ha in alto a sinistra l'id del fotogramma e il minuto) e i fotogrammi a piena risoluzione. Aprili con i percorsi esatti dell'elenco.
 
-Elenco dei fotogrammi: {fotogrammi}
+Elenco dei file: {fotogrammi}
 
 Se un fotogramma ha «schermo N», la registrazione riprendeva più monitor affiancati e il fotogramma è uno solo di questi schermi: di solito uno mostra la finestra della riunione con i riquadri, l'altro il contenuto che chi registra sta condividendo.
 

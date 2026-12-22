@@ -1,11 +1,11 @@
 Riunione: {contesto}
 
-Scegli le schermate da inserire nell'allegato del report. Nella cartella di lavoro ci sono i fogli di anteprima (`fogli/foglio_*.jpg`, 12 miniature ciascuno con id e minuto in alto a sinistra) e i fotogrammi a piena risoluzione (`fotogrammi/<id>_*.jpg`).
+Scegli le schermate da inserire nell'allegato del report. Nella cartella di lavoro ci sono i fogli di anteprima (12 miniature ciascuno con id e minuto in alto a sinistra) e i fotogrammi a piena risoluzione. Aprili con i percorsi esatti dell'elenco.
 
 Argomenti dell'allegato (titolo, inizio–fine):
 {argomenti}
 
-Fotogrammi disponibili (id, minuto): {fotogrammi}
+File disponibili (per i fotogrammi: id, minuto, percorso): {fotogrammi}
 
 Se un fotogramma ha «schermo N», la registrazione riprendeva più monitor affiancati e il fotogramma è uno solo di questi schermi: di solito uno mostra la finestra della riunione con i riquadri, l'altro il contenuto che chi registra sta condividendo.
 

@@ -57,6 +57,10 @@ def test_candidati_per_schermo() -> None:
             assert im.size == (640, 360), im.size            # uno schermo, non tutta la tela
         assert frames.label(found[2]) == "f003 (0:00:25, schermo 2)"
         sheets = frames.contact_sheets(found, Path(tmp) / "fotogrammi", Path(tmp) / "fogli")
+        import re
+        text = frames.listing(found, sheets)        # Claude non può elencare i file: ogni percorso deve esistere
+        paths = re.findall(r"`([^`]+)`", text)
+        assert len(paths) == len(found) + len(sheets) and all((Path(tmp) / p).is_file() for p in paths), paths
         assert len(sheets) == 1 and sheets[0]["ids"] == ["f001", "f002", "f003", "f004"]
 
 
