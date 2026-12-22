@@ -338,12 +338,16 @@ def run(video: Path, out_root: Path, nome: str | None = None, *, with_transcript
                         "blocco_min": block_minutes, "chi_registra": recorder, "rubrica": rubrica})
 
     def go():
-        docs_free(before)
-        prepare(job, video, redo or before.get("rifai"), before, STEPS)
+        # che cosa rifare si scrive prima di ogni possibile stop: «Riprendi» non lo sa e lo legge da lì
+        todo = [s for s in (redo, before.get("rifai")) if s in STEPS]
         old = before.get("opzioni", {}).get("chi_registra")
         if old is not None and old.strip() != recorder.strip() and job.has("nomi.json"):
             job.log("«Chi registra» è cambiato: rifaccio nomi e report")
-            reset_from(job, "nomi")
+            todo.append("nomi")
+        step = min(todo, key=list(STEPS).index, default="")
+        job.record(rifai=step)
+        docs_free(before)
+        prepare(job, video, step, before, STEPS)
         book = load_book(job, rubrica)
         return _run(job, video, with_transcript, max_shots, block_minutes, workers, model,
                     recorder.strip(), book)

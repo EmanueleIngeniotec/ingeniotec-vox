@@ -14,12 +14,13 @@ WHATSAPP = "da verificare: è la data in cui WhatsApp ha inviato o salvato il fi
 ORA = "ora da verificare"
 FILE = "da verificare: sono la data e l'ora scritte nel file da chi l'ha creato o convertito"
 
-# 2026-06-18, 20260618, 2026_06_18; non «18-06-2026 10-12», dove 2026 è la fine di una data all'italiana
-D = r"(?<!\d)(?<!\d[-_./ ])(20\d\d)[-_./ ]?(0[1-9]|1[0-2])[-_./ ]?(0[1-9]|[12]\d|3[01])"
+D = r"(?<!\d)(20\d\d)[-_./ ]?(0[1-9]|1[0-2])[-_./ ]?(0[1-9]|[12]\d|3[01])"       # 2026-06-18, 20260618, 2026_06_18
 ITA = r"(?<!\d)(0?[1-9]|[12]\d|3[01])[-_./ ](0?[1-9]|1[0-2])[-_./ ](20\d\d)"      # 18-06-2026, 3.5.2026
-# 14-35-18, 143518, 14_35; quattro cifre attaccate solo se non sono altro (1920x1080, 1700 kVA)
-T = (r"(?:([01]?\d|2[0-3])[-_.: ]([0-5]\d)(?:[-_.: ]([0-5]\d))?|([01]\d|2[0-3])([0-5]\d)([0-5]\d)"
-     r"|([01]\d|2[0-3])([0-5]\d)(?![ _]*[a-zA-Z]))(?!\d)")
+# 14-35-18, 143518, 14_35, 1435; l'ora a una cifra solo se è chiaro che è un'ora («9.15.30», «2.35 PM», a fine
+# nome). Un numero con un'unità di misura («1700 kVA», «12.50 MW», «1920x1080») non è un'ora.
+UNITA = r"(?![ _]*(?:x ?\d|[kKMG]?(?:VA|W|V|A|Wh|N|Pa|wp)\b|[mck]?m[q23²³]?\b|kg\b|t\b|l\b|%|€|euro))"
+T = (r"(?:([01]\d|2[0-3])[-_.: ]([0-5]\d)(?:[-_.: ]([0-5]\d))?|(\d)[-_.: ]([0-5]\d)[-_.: ]([0-5]\d)"
+     r"|(\d)[-_.: ]([0-5]\d)(?=\s*[ap]\.?\s?m\b|\)?$)|([01]\d|2[0-3])([0-5]\d)([0-5]\d)?)(?!\d)" + UNITA)
 FUSI = r"(?:E[SD]T|C[SD]T|M[SD]T|P[SD]T|AK[SD]T|HST|BST|WES?T|EES?T|MSK|IST|JST|KST|SGT|AE[SD]T|BRT|SAST|GST|CAT|EAT|WAT)"
 SEP = r"(?:[-_ T.,]{1,3}|\s+(?:at|alle(?: ore)?|ore)\s+)"
 
@@ -53,14 +54,14 @@ def dal_nome(stem: str, created: datetime | None = None) -> Quando | None:
         t = _local(*m.groups(), tz=timezone.utc) if m else None
         if t:
             return Quando(t, True)
-    m, groups = re.search(D + SEP + T, stem), None
+    # prima all'italiana: in «18-06-2026 10-12» il 2026 non comincia un'altra data
+    m, groups = re.search(ITA + SEP + T, stem, re.I), None
     if m:
-        groups = m.groups()
-    else:
-        m = re.search(ITA + SEP + T, stem)
-        if m:
-            g = m.groups()
-            groups = (g[2], g[1], g[0], *g[3:])
+        g = m.groups()
+        groups = (g[2], g[1], g[0], *g[3:])
+    elif not re.search(ITA + r"(?!\d)", stem):
+        m = re.search(D + SEP + T, stem, re.I)
+        groups = m.groups() if m else None
     if m:
         clock = [x for x in groups[3:] if x]        # ore, minuti e, se ci sono, secondi
         tail = stem[m.end():m.end() + 12]
@@ -86,12 +87,12 @@ def dal_nome(stem: str, created: datetime | None = None) -> Quando | None:
                 if utc and abs(utc - created) < timedelta(minutes=2) <= abs(t - created):
                     t = utc
             return Quando(t, True)
-    m = re.search(D + r"(?!\d)", stem)
+    m = re.search(ITA + r"(?!\d)", stem)
     if m:
-        t = _local(*m.groups())
+        t = _local(m[3], m[2], m[1])
     else:
-        m = re.search(ITA + r"(?!\d)", stem)
-        t = _local(m[3], m[2], m[1]) if m else None
+        m = re.search(D + r"(?!\d)", stem)
+        t = _local(*m.groups()) if m else None
     return Quando(t, False) if t else None
 
 

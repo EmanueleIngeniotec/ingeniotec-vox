@@ -147,8 +147,11 @@ def test_report_aperto_in_word() -> None:
         assert "Report.docx" in str(exc) and CALLS == [], CALLS
     finally:
         k.CloseHandle(wintypes.HANDLE(h))
-    job("i", redo="blocchi")
-    assert CALLS == ["blocco", "report", "verifica"]
+    assert read(w, "lavoro.json")["rifai"] == "blocchi"
+    job("i")                                # «Riprendi», senza dire che cosa rifare
+    assert CALLS == ["blocco", "report", "verifica"], CALLS
+    job("i")
+    assert CALLS == [], "fatto una volta, non si ripete"
 
 
 def test_chi_registra_cambiato() -> None:

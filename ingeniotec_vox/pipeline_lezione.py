@@ -136,8 +136,15 @@ def run(video: Path, out_root: Path, *, corso: str = "", numero: int | None = No
                         "max_schermate": max_shots})
 
     def go():
+        todo = [s for s in (redo, before.get("rifai")) if s in STEPS]
+        old = before.get("opzioni", {}).get("profilo")
+        if old and old != profilo and job.has("struttura.json"):
+            job.log("Il tipo di lezione è cambiato: rifaccio i contenuti")
+            todo.append("struttura")
+        step = min(todo, key=list(STEPS).index, default="")
+        job.record(rifai=step)
         docs_free(before)
-        prepare(job, video, redo or before.get("rifai"), before, STEPS)
+        prepare(job, video, step, before, STEPS)
         return _run(job, video, prof, exam, meta, corso, numero, guida, docente, max_shots, workers, model)
     return guarded(job, go)
 

@@ -186,6 +186,36 @@ def test_avviso_aggiorna_claude() -> None:
         shot(w, "aggiorna_claude")
 
 
+def test_gia_elaborata_solo_se_e_lo_stesso_file() -> None:
+    """Una call già fatta si riconosce anche in una cartella con un altro nome; una nuova con lo stesso
+    percorso, o una lezione rifatta con un altro tipo, no."""
+    v = TMP / "riunione.mkv"
+    v.write_bytes(b"x" * 100)
+    old = TMP / "out" / "Call_vecchia" / "_lavoro"
+    old.mkdir(parents=True)
+    rec = {"tipo": "call", "video": str(v), "esito": "completato", "aggiornato": "2026-01-01T10:00:00"}
+    (old / "lavoro.json").write_text(json.dumps(rec), "utf-8")
+    w = main_window()
+    w.env_ok = True
+    w.video.setText(str(v))
+    started = []
+    w.launch = lambda d, r, a: started.append((d.name, a))
+    answer("Continua")
+    w.start_new()
+    assert started[-1][0] == "Call_vecchia"
+    (old / "ingresso.json").write_text(json.dumps({"dimensione": 999}), "utf-8")
+    w.start_new()
+    assert started[-1][0] != "Call_vecchia", "stesso percorso, altro file"
+    rec["tipo"] = "lezione"
+    (old / "lavoro.json").write_text(json.dumps(rec), "utf-8")
+    w.rb_lesson.setChecked(True)
+    w.profile.setCurrentIndex(1)
+    w.start_new()
+    assert started[-1][0] != "Call_vecchia"
+    w.rb_call.setChecked(True)
+    shutil.rmtree(old.parent)
+
+
 def test_incolla_celle_difficili() -> None:
     d = RubricaDialog("")
     t = d.people

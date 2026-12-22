@@ -89,9 +89,11 @@ def _italian(w: str) -> int | None:
 
 
 def codici(text: str) -> set[str]:
-    """Sigle con cifre («AB123», «ABCD 7», «G16»), senza spazi né trattini."""
-    return {re.sub(r"[\s_-]", "", m) for m in re.findall(r"(?<![a-z0-9])[a-z]{1,6}[ _-]?\d[\da-z]*", _plain(text))
-            if not re.match(r"(?:min|ore|alle|dal|del|al|il|da|di|e|o|a|i|le|la|per|con|tra|fra|su|in|n)[ ]", m)}
+    """Sigle con cifre («AB123», «ABCD 7», «G16»), senza spazi né trattini. Con lo spazio solo se in
+    maiuscolo: «minimo 12» o «circa 40» sono una parola e un numero. Le unità («m2», «kg/m2») non sono sigle."""
+    text = re.sub(r"[²³]", "", text)
+    found = re.findall(r"(?<![A-Za-z0-9])(?:[A-Z]{1,6}[ _-]?\d[\dA-Za-z]*|[A-Za-z]{1,6}\d[\dA-Za-z]*)", text)
+    return {re.sub(r"[\s_-]", "", _plain(c)) for c in found if not re.fullmatch(r"[mck]?m[23]", c)}
 
 
 def numeri(text: str) -> set[float]:
@@ -209,18 +211,17 @@ def indicato(text: str, segments: list[dict]) -> str:
     kinds = [p for p in POSTI if re.search(rf"\b(?:{p})\b", text, re.I)]
     if not kinds:
         return ""
-    points = re.compile(r"\b(?:li|la|qui|qua|questa parte|quella parte)\s+(?:" + "|".join(kinds) + r")\b")
+    points = re.compile(r"\b(?:lì|là|li|qui|qua|questa parte|quella parte)\s+(?:" + "|".join(kinds) + r")\b")
     times = [t for t in map(_secs, re.findall(r"\d+:\d\d:\d\d", text)) if t is not None]
     out = []
     for k, s in enumerate(segments):
         if times and not (s["end"] >= times[0] - PRIMA and s["start"] <= times[-1] + DOPO):
             continue
-        own = _plain(s["text"])
-        m = points.search(own + " " + (_plain(segments[k + 1]["text"]) if k + 1 < len(segments) else ""))
+        own = s["text"].casefold()      # con gli accenti: «la centrale» non è «là centrale»
+        m = points.search(own + " " + (segments[k + 1]["text"].casefold() if k + 1 < len(segments) else ""))
         if m and m.start() < len(own):
             t = int(s["start"])
-            words = re.sub(r"^li ", "lì ", re.sub(r"^la ", "là ", m.group(0)))
-            out.append(f"{t // 3600}:{t // 60 % 60:02d}:{t % 60:02d} «{words}»")
+            out.append(f"{t // 3600}:{t // 60 % 60:02d}:{t % 60:02d} «{re.sub('^li ', 'lì ', m.group(0))}»")
     return " e ".join(out[:2])
 
 
@@ -269,7 +270,7 @@ def applica(rep: dict, answer: dict, transcript: str, durata: float | None = Non
             continue
         seen.add(code)
         new = ch.get("testo", "").strip()
-        quote = ch.get("citazione", "")
+        quote = re.sub(r"\[?\b\d+:\d\d:\d\d\]?", " ", ch.get("citazione", ""))     # può avere il minuto di riga
         if action == "correggere":
             invented = (numeri(new) - numeri(known[code]) - spoken
                         or {c for c in codici(new) - codici(known[code]) if c not in spoken_codes}

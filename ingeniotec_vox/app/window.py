@@ -651,9 +651,10 @@ class MainWindow(QMainWindow):
             return
         d, rec = self._new_record()
         # già elaborata da una versione precedente, con un altro nome della cartella
-        if not runner.read_record(d):
+        if rec["tipo"] == "call" and not runner.read_record(d):
+            size = Path(rec["video"]).stat().st_size
             for other, r in runner.recent_jobs(self.out_root()):
-                if r.get("video") == rec["video"] and r.get("tipo") == rec["tipo"]:
+                if r.get("video") == rec["video"] and r.get("tipo") == "call" and runner.same_size(other, size):
                     d = other
                     break
         self.settings.setValue("modo", "call" if self.rb_call.isChecked() else "lezione")

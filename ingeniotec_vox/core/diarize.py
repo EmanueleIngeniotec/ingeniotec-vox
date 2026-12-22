@@ -528,19 +528,22 @@ def _alone(emb, weights, threshold: float, saved) -> bool:
 
 
 def choose_mic(verdicts: dict, units: list, emb, weights, saved=None, lights=None) -> tuple:
-    """Quale traccia è il solo microfono: (numero o None, scelta incerta, motivo).
+    """Quale traccia è il solo microfono: (numero, scelta incerta, motivo).
 
-    Di norma è la 2, ma le tracce di OBS si possono impostare in qualsiasi modo, e scambiare il microfono
-    con l'audio degli altri darebbe a chi registra le parole di tutti. Si controlla con l'impronta salvata
-    della sua voce e, se non basta, con i riquadri: il suo non si evidenzia mai mentre parla."""
+    Con la registrazione della guida c'è una sola candidata, la 2, e si usa quella. Con tracce separate, o
+    più di due, scambiare il microfono con l'audio degli altri darebbe a chi registra le parole di tutti: si
+    decide con l'impronta salvata della sua voce o, in Teams, con i riquadri (il suo non si evidenzia mentre
+    parla, quello degli altri sì). I riquadri valgono come prova solo se per un'altra traccia si vedono: in
+    un video in cui non se ne riconosce nessuno, «nessun riquadro» non dice niente."""
     first = next(iter(verdicts))
+    if len(verdicts) == 1:
+        return first, False, ""
     said = {k: (v == 1) for k, v in verdicts.items()}
     if saved is not None:
         sims = {k: float(_centroid(emb[m], weights[m]) @ saved) if m.any() else -1.0 for k, m in said.items()}
         best = max(sims, key=sims.get)
-        rest = [s for k, s in sims.items() if k != best]
-        if sims[best] >= PRINT_MIN and (not rest or sims[best] - max(rest) >= PRINT_MARGIN):
-            return best, False, "" if best == first else f"microfono sulla traccia {best} (impronta {sims[best]:.2f})"
+        if sims[best] >= PRINT_MIN and sims[best] - max(s for k, s in sims.items() if k != best) >= PRINT_MARGIN:
+            return best, False, f"microfono sulla traccia {best} (impronta {sims[best]:.2f})"
     rate = {}
     for k, m in said.items():
         mine = [(units[i][1], units[i][2]) for i in range(len(units)) if m[i]]
@@ -548,12 +551,13 @@ def choose_mic(verdicts: dict, units: list, emb, weights, saved=None, lights=Non
                 if any(a + LAG / 2 <= f["t"] <= b + LAG / 2 for a, b in mine)]
         if len(seen) >= 5:
             rate[k] = sum(seen) / len(seen)
-    clear = sorted((k for k in rate if rate[k] <= LIT_MINE), key=rate.get)
-    if clear:
-        return clear[0], False, "" if clear[0] == first else f"microfono sulla traccia {clear[0]} (dai riquadri)"
-    if rate and all(rate.get(k, 0) >= LIT_OTHERS for k in verdicts):
-        return None, False, "mentre parla la traccia 2 si evidenziano i riquadri degli altri: non è il microfono"
-    return first, len(verdicts) > 1 or bool(rate), "non è certo quale traccia sia il microfono"
+    left = [k for k in verdicts if rate.get(k, 0.0) < LIT_OTHERS]       # le altre sono dei partecipanti
+    if left and len(left) < len(verdicts):
+        best = min(left, key=lambda k: rate.get(k, 1.0))
+        if rate.get(best, 1.0) <= LIT_MINE:
+            return best, False, f"microfono sulla traccia {best} (dai riquadri)"
+        return best, True, f"microfono forse sulla traccia {best}"
+    return first, True, "non è certo quale traccia sia il microfono"
 
 
 def diarize(audio: Path, segments: list[dict], threshold: float = THRESHOLD,
@@ -593,23 +597,23 @@ def diarize(audio: Path, segments: list[dict], threshold: float = THRESHOLD,
         verdicts = {k: mic_verdict(m, x, units, frames=f) for k, (m, x, f) in views.items()}
         track, forced, why = choose_mic(verdicts, units, emb, weights, saved_print, lights)
         mic_info["traccia"] = track
-        if track is None:
-            mic_info["motivo"] = why
+        mix0, mic0, frames = views[track]
+        level = mic_levels(mic0, units)
+        is_mic, unsure = verdicts[track] == 1, verdicts[track] == 0.5
+        q = float(weights[is_mic].sum() / weights.sum())
+        mic_info["quota"] = round(q, 3)
+        copy = q > MIC_MAX and float(frames[2].sum()) / 10 < MIC_SILENT
+        if copy and not _alone(emb[is_mic], weights[is_mic], threshold, saved_print):
+            mic_info["motivo"] = (f"la traccia {track} non è il solo microfono (contiene quasi tutto il "
+                                  "parlato): ignorata")
+            is_mic[:] = unsure[:] = False
         else:
-            mix0, mic0, frames = views[track]
-            level = mic_levels(mic0, units)
-            is_mic, unsure = verdicts[track] == 1, verdicts[track] == 0.5
-            q = float(weights[is_mic].sum() / weights.sum())
-            mic_info["quota"] = round(q, 3)
-            if q > MIC_MAX and float(frames[2].sum()) / 10 < MIC_SILENT and not _alone(
-                    emb[is_mic], weights[is_mic], threshold, saved_print):
-                mic_info["motivo"] = (f"la traccia {track} non è il solo microfono (contiene quasi tutto il "
-                                      "parlato): ignorata")
-                is_mic[:] = unsure[:] = False
-            else:
-                mic_info["usata"] = True
-                if why:
-                    mic_info["motivo_traccia"] = why
+            mic_info["usata"] = True
+            if copy:        # forse è una copia di tutto: ciò che non è la voce di chi registra resta «?»
+                other = is_mic & (emb @ saved_print < PRINT_MIN)
+                is_mic, unsure = is_mic & ~other, unsure | other
+            if why:
+                mic_info["motivo_traccia"] = why
 
     if unsure.all():
         unsure[:] = False

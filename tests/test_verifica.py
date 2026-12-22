@@ -134,6 +134,10 @@ def test_minuti_codici_e_orari() -> None:
     assert one(testo="15 pompe", citazione=q.format("15")) == "da_verificare", "15 è un minuto di riga"
     assert one(testo="Commessa AB123", citazione="il quadro generale è AB123 e parte lunedì") == "correggere"
     assert one(testo="Commessa AB132", citazione="il quadro generale è AB132 e parte lunedì") == "da_verificare"
+    for text, quote in (("Minimo 10 pompe, circa 10", q.format("dieci")), ("Non 14 ma 10 pompe", "e parte lunedì alle 14 e 30"),
+                        ("Dieci pompe", "[0:12:10] Persona A: " + q.format("dieci"))):
+        assert one(testo=text, citazione=quote) == "correggere", text
+    assert verifica.codici("minimo 12, non 18, 40 cm, 5 kg/m2, ABCD 7, G16, AB_123") == {"abcd7", "g16", "ab123"}
     assert one(testo="Si parte alle 14:30", citazione="e parte lunedì alle 14 e 30") == "correggere"
     assert one(testo="Si parte alle 15:30", citazione="e parte lunedì alle 14 e 30") == "da_verificare"
     assert verifica.numeri("dal 3.5.2026, a 0:25 del video, alle 11:00") == {3, 5, 2026, 11}
@@ -170,6 +174,8 @@ def test_punto_indicato_sullo_schermo() -> None:
     assert not verifica.indicato("Scala nell'area blu (min. 0:01:45)", segs)
     assert not verifica.indicato("Scale al centro (min. 0:20:00)", segs), "lontano"
     assert not verifica.indicato("Una fascia laterale", segs), "un'altra posizione"
+    plant = [{"start": 100, "end": 104, "text": "portiamo il cavo per la centrale termica"}]
+    assert not verifica.indicato("Il cavo alimenta la centrale termica", plant), "«la centrale» non è «là centrale»"
 
 
 def test_indizi_di_parole_mai_dette() -> None:

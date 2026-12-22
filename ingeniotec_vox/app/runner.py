@@ -115,6 +115,14 @@ def read_record(job_dir: Path) -> dict | None:
         return None
 
 
+def same_size(job_dir: Path, size: int) -> bool:
+    """La registrazione di quel lavoro era proprio questo file, e non un altro con lo stesso nome?"""
+    try:
+        return json.loads((job_dir / "_lavoro" / "ingresso.json").read_text("utf-8")).get("dimensione", size) == size
+    except (OSError, ValueError, AttributeError):
+        return True         # lavori fatti prima della 0.1.5: la dimensione non c'è
+
+
 def write_record(job_dir: Path, **fields) -> None:
     rec = read_record(job_dir)
     if rec is not None:

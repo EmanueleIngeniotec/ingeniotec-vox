@@ -84,7 +84,13 @@ def test_quale_traccia_e_il_microfono() -> None:
     assert diarize.choose_mic(v, units, emb, w, saved=a)[:2] == (1, False)
     lit = [{"t": t, "riquadri": [] if int(t // 10) % 2 else [[0, 0, 9, 9]]} for t in np.arange(0.5, 80, 1.0)]
     assert diarize.choose_mic(v, units, emb, w, lights=lambda: lit)[:2] == (1, False), "dai riquadri"
-    assert diarize.choose_mic({2: 1 - mine}, units, emb, w, lights=lambda: lit)[0] is None, "non è il microfono"
+    always = [{**f, "riquadri": [[0, 0, 9, 9]]} for f in lit]
+    assert diarize.choose_mic({2: mine}, units, emb, w, lights=lambda: always)[:2] == (2, False), "guida: sempre la 2"
+    none = [{**f, "riquadri": []} for f in lit]
+    assert diarize.choose_mic(v, units, emb, w, lights=lambda: none)[1], "nessun riquadro nel video non è una prova"
+    assert diarize.choose_mic(v, units, emb, w, lights=lambda: always)[1], "Meet: si evidenzia anche chi registra"
+    few = [f for f in lit if f["riquadri"] or f["t"] < 13]
+    assert diarize.choose_mic(v, units, emb, w, lights=lambda: few)[:2] == (1, True), "la 2 è degli altri, la 1 forse"
     assert diarize.choose_mic(v, units, emb, w)[:2] == (2, True), "senza prove: la 2, ma incerta"
     assert diarize.choose_mic({2: mine}, units, emb, w)[:2] == (2, False), "come da guida"
 
