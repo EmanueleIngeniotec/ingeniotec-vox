@@ -693,6 +693,15 @@ def diarize(audio: Path, segments: list[dict], threshold: float = THRESHOLD,
                      **({"chi_registra": True} if lab == rec_lab else {})})
     if rec_lab is not None:
         mic_info["chi_registra"] = name[rec_lab]
+    elif not mic_info["usata"] and saved_print is not None:
+        # una sola traccia: chi registra si può riconoscere solo dall'impronta delle call precedenti
+        sims = sorted(((float(_centroid(emb[labels == lab], weights[labels == lab]) @ saved_print), lab)
+                       for lab in order if talk[lab] >= MIN_VOICE), reverse=True)
+        if sims and sims[0][0] >= PRINT_SURE and (len(sims) < 2 or sims[0][0] - sims[1][0] >= PRINT_MARGIN):
+            for v in voci:
+                if v["id"] == name[sims[0][1]]:
+                    v["chi_registra"] = True
+            mic_info.update(chi_registra=name[sims[0][1]], da_impronta=round(sims[0][0], 2), incerta=False)
     return ({"modello": EMBEDDING_MODEL, "soglia": threshold, "microfono": mic_info, "voci": voci,
              "segmenti": seg_out, "pezzi": pezzi, "trascrizione": segments}, emb)
 
@@ -707,7 +716,25 @@ def _fill_between(names: list, pezzi: list, idx: list) -> None:
             names[k] = names[p]
 
 
-def resolve_names(diar: dict, emb, evid: dict, answer: dict, n_seg: int, recorder: str = "") -> dict:
+def rarely_lit(diar: dict, scan: list[dict]) -> set[str]:
+    """Voci mentre le quali quasi mai c'è un riquadro evidenziato, in un video in cui gli altri lo hanno.
+
+    In Teams il riquadro di chi registra non si evidenzia: con una sola traccia audio la sua voce prenderebbe
+    il nome di chi era rimasto acceso. Se il riquadro si accende di rado, il nome non è certo."""
+    rate = {}
+    for v in diar["voci"]:
+        if v.get("microfono") or v.get("chi_registra"):
+            continue
+        seen = [bool(f["riquadri"]) for f in scan if voice_at(diar, f["t"]) == v["id"]]
+        if len(seen) >= 4:
+            rate[v["id"]] = sum(seen) / len(seen)
+    if not rate or max(rate.values()) < LIT_OTHERS:
+        return set()
+    return {v for v, r in rate.items() if r < 0.5}
+
+
+def resolve_names(diar: dict, emb, evid: dict, answer: dict, n_seg: int, recorder: str = "",
+                  scan: list[dict] | None = None) -> dict:
     """Nome di ogni voce e di ogni segmento, dai campioni etichettati da Claude.
 
     - voce di chi registra (dal microfono): `recorder`, se indicato, altrimenti il nome
@@ -809,6 +836,10 @@ def resolve_names(diar: dict, emb, evid: dict, answer: dict, n_seg: int, recorde
         else:
             info.update(nome="", modo="non identificata")
         voci[vid] = info
+
+    for vid in rarely_lit(diar, scan or []):
+        if voci[vid]["nome"]:
+            voci[vid].update(incerta=True, riquadro_raro=True)
 
     named = [p + [piece_name[k]] for k, p in enumerate(pezzi)]
     seg = [s["etichetta"] for s in _by_segment(named, n_seg, key=4)]
@@ -1024,7 +1055,8 @@ def evidence(video: Path, diar: dict, scan: list[dict], out_dir: Path,
         return {}
     zoom = scan[0].get("zoom", 1.0)
     by_voice: dict[str, list[dict]] = {v["id"]: [] for v in diar["voci"]
-                                       if v["secondi"] >= MIN_VOICE and not v.get("microfono")}
+                                       if v["secondi"] >= MIN_VOICE and not v.get("microfono")
+                                       and not v.get("chi_registra")}
     for s in scan:
         if len(s["riquadri"]) != 1:
             continue

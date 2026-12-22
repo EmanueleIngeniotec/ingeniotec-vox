@@ -54,6 +54,8 @@ NOMI = [
     ("05-03-2026 09.30-11.00", "2026-03-05 09:30", q.ORA), ("2026-06-18 12.50 KW pompa", "2026-06-18 12:50", q.ORA),
     ("Riunione 2026-06-18 1920x1080", "2026-06-18", ""), ("2026-06-18 - 1700 kVA trafo", "2026-06-18", ""),
     ("2026-06-18 1200 pannelli", "2026-06-18", ""), ("Fase 3.1 2026-06-18", "2026-06-18", ""),
+    ("Commessa 20231105 call", "2023-11-05", q.NOME), ("2026-06-18 100000 euro", "2026-06-18", ""),
+    ("Sala_2026-06-18T12_35_18.123Z", utc(2026, 6, 18, 12, 35), ""), ("2026-06-18 12.35.18 UTC", utc(2026, 6, 18, 12, 35), ""),
     # più date diverse: nessuna è certa
     ("2026-06-18 Commento al verbale del 2026-09-17", "2026-06-18", q.PIU_DATE),
     ("SAL del 17-09-2026 2026-06-18", "2026-09-17", q.PIU_DATE), ("2026-06-18 verbale 18.06.2026", "2026-06-18", ""),
@@ -78,6 +80,22 @@ def test_teams_vecchio_in_utc() -> None:
     created = datetime(2026, 6, 18, 12, 35, 20, tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
     r = q.dal_nome("Titolo-20260618_123518-Meeting Recording", created)
     assert f"{r.giorno:%Y-%m-%d %H:%M}" == utc(2026, 6, 18, 12, 35)
+
+
+def test_i_dati_del_file_valgono_piu_del_titolo() -> None:
+    """Registrazione di OBS o del telefono rinominata «SAL del 17-09-2026»: il file sa quando è stata fatta."""
+    real = q.Quando(datetime(2026, 5, 21, 10, 5), True)
+    old = q._dal_file
+    try:
+        q._dal_file = lambda p: (real.giorno, real)
+        for name, want in (("SAL del 17-09-2026", real), ("Lezione DM 03.08.2015", real), ("riunione", real)):
+            assert q.quando(Path(f"{name}.mp4")) == want, name
+        assert q.quando(Path("2026-06-18 14-35-18.mp4")).giorno.day == 18, "la marca del programma resta"
+        assert q.quando(Path("VID-20260618-WA0004.mp4")).nota == q.WHATSAPP
+        q._dal_file = lambda p: (real.giorno, q.Quando(real.giorno, False, q.FILE))
+        assert q.quando(Path("SAL del 17-09-2026.mp4")).nota == q.NOME
+    finally:
+        q._dal_file = old
 
 
 def test_file_senza_data() -> None:

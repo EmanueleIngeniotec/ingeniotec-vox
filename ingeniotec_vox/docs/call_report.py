@@ -36,6 +36,11 @@ def _w(*parts):
     return ws
 
 
+def _day(meta: dict) -> str:
+    """Data per l'intestazione; quella che può essere sbagliata lo dice su ogni pagina."""
+    return meta['data'] + (' (data da verificare)' if meta.get('nota_data', '').startswith('da verificare') else '')
+
+
 def _subtitle(meta: dict) -> str:
     bits = [f"Riunione del {meta['data']}"]
     if meta.get('ora'):
@@ -54,7 +59,7 @@ def _by_min(items: list[dict]) -> list[dict]:
 
 def build_report(r: dict, meta: dict, dst: Path, allegato_name: str) -> Path:
     r = {**r, **{k: _by_min(r[k]) for k in ('decisioni', 'azioni', 'punti_aperti')}}
-    d = Doc(header_text=f"Report riunione · {meta['data']}")
+    d = Doc(header_text=f"Report riunione · {_day(meta)}")
     d.title(r['titolo'])
     d.subtitle(_subtitle(meta))
 
@@ -107,7 +112,7 @@ def build_report(r: dict, meta: dict, dst: Path, allegato_name: str) -> Path:
 def build_allegato(r: dict, meta: dict, shots: list[dict], dst: Path,
                    transcript: dict | None = None, copertura: float | None = None) -> Path:
     """`copertura`: quota del parlato attribuita a una persona dalle voci (None: voci non separate)."""
-    d = Doc(header_text=f"Allegato al report · {meta['data']}")
+    d = Doc(header_text=f"Allegato al report · {_day(meta)}")
     d.title('Allegato – ' + r['titolo'])
     d.subtitle(_subtitle(meta) + ' · dettaglio degli argomenti, interventi e schermate')
 

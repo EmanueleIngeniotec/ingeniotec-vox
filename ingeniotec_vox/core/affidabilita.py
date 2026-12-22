@@ -15,7 +15,7 @@ def _share(segments: list[dict], test) -> float:
     return sum(s["end"] - s["start"] for s in segments if test(s)) / total
 
 
-def valuta(entry: dict, tr: dict, copertura: float | None) -> dict:
+def valuta(entry: dict, tr: dict, copertura: float | None, chi_registra_ignoto: bool = False) -> dict:
     """{"livello", "motivi", …} da: controllo del file, trascrizione (con `persona`), quota attribuita."""
     segs = tr["segments"]
     motivi, livello = [], ALTA
@@ -38,6 +38,8 @@ def valuta(entry: dict, tr: dict, copertura: float | None) -> dict:
     for w in entry.get("avvisi", []):
         lower(MEDIA, w)
 
+    if chi_registra_ignoto:
+        lower(MEDIA, "una sola traccia audio: ciò che ha detto chi registra può comparire sotto il nome di un altro")
     sure = None
     if copertura is None:
         lower(MEDIA, "voci non separate su questo PC: chi ha detto cosa è dedotto dal contenuto")

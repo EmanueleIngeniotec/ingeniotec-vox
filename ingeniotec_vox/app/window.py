@@ -689,7 +689,10 @@ class MainWindow(QMainWindow):
                 return
             elif old.get("richiesto") == "trascrizione":    # «Rifai da capo» mai cominciato: si lascia perdere
                 writable(d)
-                runner.write_record(d, richiesto="")
+                work = d / "_lavoro"
+                fixed, rep = work / nomi.CORREZIONI, work / "report.json"       # nomi corretti e mai applicati
+                late = fixed.is_file() and rep.is_file() and fixed.stat().st_mtime > rep.stat().st_mtime
+                runner.write_record(d, richiesto="blocchi" if late else "")
         self.launch(d, rec, runner.job_args(rec, d, redo=redo))
 
     # ------------------------------------------------------------------ pagina di avanzamento

@@ -52,6 +52,18 @@ def test_mai_a_meta_parola() -> None:
     assert all(x[1] != 2.6 for x in u), u
 
 
+def test_riquadro_quasi_mai_acceso() -> None:
+    """Teams, una sola traccia: la voce di chi registra ha il riquadro acceso di rado, il suo nome non è certo."""
+    diar = {"voci": [{"id": "V1", "secondi": 60}, {"id": "V2", "secondi": 60}],
+            "pezzi": [[k * 10.0, k * 10.0 + 9, "V1" if k % 2 else "V2", k] for k in range(12)]}
+    scan = [{"t": k * 10.0 + 5, "riquadri": [[0, 0, 9, 9]] if k % 2 or k == 0 else []} for k in range(12)]
+    assert diarize.rarely_lit(diar, scan) == {"V2"}
+    assert diarize.rarely_lit(diar, [{**f, "riquadri": []} for f in scan]) == set(), "video senza riquadri: non si sa"
+    diar2, emb, evid, ans, n = world(["Persona A"] * 3)
+    ok = diarize.resolve_names(diar2, emb, evid, ans, n, scan=[])
+    assert not any(ok["incerti"])
+
+
 def test_casse_vicine() -> None:
     """Eco a 3 dB sotto la riunione: gli altri restano gli altri, non diventano «?»."""
     sr, rng = ingresso.SAMPLE_RATE, np.random.default_rng(4)
@@ -301,6 +313,8 @@ def test_affidabilita() -> None:
     a = affidabilita.valuta({"avvisi": [ingresso.NO_VIDEO]}, {"segments": none, "duration": 100}, 0.0)
     assert a["livello"] == "Bassa" and len(a["motivi"]) == 3, a
     assert affidabilita.valuta({}, {"segments": [], "duration": 0}, None)["livello"] == "Media"
+    a = affidabilita.valuta({}, {"segments": good, "duration": 100}, 1.0, chi_registra_ignoto=True)
+    assert a["livello"] == "Media" and "una sola traccia" in affidabilita.testo(a)
     old = [{k: v for k, v in s.items() if k != "logprob"} for s in good]
     a = affidabilita.valuta({}, {"segments": old, "duration": 100}, 1.0)
     assert a["livello"] == "Media" and "versione precedente" in affidabilita.testo(a), a

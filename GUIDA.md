@@ -145,7 +145,7 @@ Nel `vox.log` del lavoro la riga «registrazione con 2 schermi affiancati» conf
 | «Completato (non riletto…)» nei lavori recenti | Il report c'è, ma Vox non è riuscito a rileggerlo sulla trascrizione (di solito per la connessione). **Riprendi** ci riprova. |
 | Nomi sbagliati nel report di una call | **Correggi nomi…**: scegli il nome giusto per ogni voce, Vox rifà il report. |
 | Nel report quasi nessuna voce ha un nome; nel `vox.log` c'è «ATTENZIONE: quasi nessun riquadro di chi parla riconosciuto» | Nel video Vox non vede quale riquadro di Teams o Meet è evidenziato: finestra della riunione ridotta a icona, coperta o troppo piccola, oppure una vista senza riquadri. Per questa call usa **Correggi nomi…**; per le prossime vedi «Consigli» in «Registrare una call con OBS». |
-| Quello che hai detto tu è attribuito a un altro | La registrazione ha una sola traccia audio: imposta OBS come in «Registrare una call con OBS». Per le call già registrate usa **Correggi nomi…**. |
+| Quello che hai detto tu è attribuito a un altro, o il report dice «una sola traccia audio» | La registrazione ha una sola traccia audio, e la tua voce si riconosce solo se Vox l'ha già imparata da una call con due tracce: imposta OBS come in «Registrare una call con OBS». Per le call già registrate usa **Correggi nomi…**. |
 | «Vox non può riscrivere un documento perché è aperto» | Chiudi il report in Word e premi **Riprendi**. |
 | Errore su Word o sul PDF | Chiudi le finestre di dialogo aperte in Word e premi **Riprendi**. |
 | «Spazio libero insufficiente» | Libera spazio o scegli un'altra cartella dei risultati. |

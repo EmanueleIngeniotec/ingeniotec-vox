@@ -17,12 +17,15 @@ SALVATO = "da verificare: il file non dice quando è stata registrata, è la dat
 WHATSAPP = "da verificare: è la data in cui WhatsApp ha inviato o salvato il file"
 ORA = "ora da verificare"
 PIU_DATE = "da verificare: nel nome del file ci sono più date"
+NOME = "da verificare: è la data scritta nel nome del file"
 FILE = "da verificare: sono la data e l'ora scritte nel file da chi l'ha creato o convertito"
 
 ISO = r"(?<!\d)(?P<a>20\d\d)(?P<s>[-_./]?)(?P<m>0[1-9]|1[0-2])(?P=s)(?P<g>0[1-9]|[12]\d|3[01])"      # 2026-06-18
 ITA = r"(?<!\d)(?P<g>0?[1-9]|[12]\d|3[01])(?P<s>[-_./ ])(?P<m>0?[1-9]|1[0-2])(?P=s)(?P<a>20\d\d)"      # 18.06.2026
 FRA = r"(?:[ _T,-]{1,3}|\s*\(?\s*(?:at|alle(?: ore)?|ore)\s+)"
-COMPLETA = r"(?P<h>\d{1,2})(?P<t>[-_.:]?)(?P<n>[0-5]\d)(?P=t)(?P<x>[0-5]\d)(?!\d)"     # 14-35-18, 143518
+# 14-35-18, 143518; sei cifre attaccate seguite da una parola minuscola sono una quantità («100000 euro»)
+COMPLETA = (r"(?:(?P<h>\d{1,2})(?P<t>[-_.:])(?P<n>[0-5]\d)(?P=t)(?P<x>[0-5]\d)|"
+            r"(?P<h2>\d\d)(?P<n2>[0-5]\d)(?P<x2>[0-5]\d)(?! ?(?-i:[a-zà-ù%€])))(?!\d)(?:[._]\d{3})?(?P<zulu>Z\b)?")
 MEZZA = r"(?:\s*(?P<ap>[ap])\.?\s?m\b)?"
 FUSO = (r"\s*(?P<z>UTC|GMT|CES?T|E[SD]T|C[SD]T|M[SD]T|P[SD]T|AK[SD]T|HST|BST|WES?T|EES?T|MSK|IST|JST|KST|SGT|"
         r"AE[SD]T|BRT|SAST|GST|CAT|EAT|WAT)\b(?:\s*(?P<o>[+-]\d{1,2})(?:[:_]?(?P<om>\d\d))?)?")
@@ -55,9 +58,13 @@ def _marca(stem: str, created: datetime | None) -> Quando | None:
         if t:
             return Quando(t, True)
     out = None
-    for m in [*re.finditer(ISO + FRA + COMPLETA + MEZZA, stem, re.I),
+    for m in [*re.finditer(ISO + r"(?:T|" + FRA + ")" + COMPLETA + MEZZA + rf"(?:{FUSO})?", stem, re.I),
               *re.finditer(ISO + FRA + r"(?P<h>\d\d)[:_ ](?P<n>[0-5]\d)" + FUSO, stem)]:
         g = m.groupdict()
+        if g.get("h2"):
+            g.update(h=g["h2"], n=g["n2"], x=g["x2"])
+        if g.get("zulu"):
+            g.update(z="UTC", o=None, om=None)
         h = int(g["h"])
         if g.get("ap"):                         # orologio a 12 ore
             if not 1 <= h <= 12:
@@ -67,7 +74,7 @@ def _marca(stem: str, created: datetime | None) -> Quando | None:
         t = _local(*parts)
         if not t:
             continue
-        zone = g.get("z")
+        zone = (g.get("z") or "").upper()
         if zone in ("UTC", "GMT"):              # Meet «(2026-06-18 at 14_35 GMT+2)»
             off = int(g["o"] or 0)
             mins = int(g["om"] or 0) * (-1 if off < 0 else 1)
@@ -102,6 +109,9 @@ def dal_nome(stem: str, created: datetime | None = None) -> Quando | None:
         return Quando(day, False, WHATSAPP)
     if len({t for *_, t in days}) > 1:
         return Quando(day, False, PIU_DATE)
+    start = min(days)[0]
+    if re.match(r"\d{8}", stem[start:]) and start and stem[start - 1] not in "-_":
+        return Quando(day, False, NOME)         # «Commessa 20231105 call»: otto cifre possono essere altro
     m = re.match(FRA + A_MANO, stem[end:], re.I)
     if m:               # scritta a mano: può essere un intervallo, una quantità, una versione
         return Quando(day.replace(hour=int(m["h"]), minute=int(m["n"])), True, ORA)
@@ -139,8 +149,12 @@ def quando(path: Path) -> Quando:
     # Zoom salva sul PC «2026-06-18 14.35.18 Titolo\video1234.mp4»: la data è nella cartella
     parent = _marca(path.parent.name, created) if re.search(r"^(video|audio|zoom)", path.stem, re.I) else None
     found = dal_nome(path.stem, created)
-    if from_file and from_file.ora and (not found or found.nota):       # OBS o telefono, file rinominato
-        return from_file
+    if found and found.nota == WHATSAPP:
+        return found
+    if from_file and from_file.ora and not _marca(path.stem, created):
+        return from_file        # OBS o telefono, file rinominato: i dati nel file valgono più di «SAL del 15-10»
+    if created and found and not found.nota and not found.ora and created.date() != found.giorno.date():
+        found.nota = NOME       # il file dice un altro giorno
     found = found or parent or from_file
     if found:
         return found

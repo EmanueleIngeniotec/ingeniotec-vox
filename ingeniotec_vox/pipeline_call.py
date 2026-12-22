@@ -171,6 +171,12 @@ def voice_list(diar: dict, evid: dict, segments: list[dict], recorder: str = "")
         frasi = "; ".join(f"«{s['text'][:160]}» ({frames.hms(s['start'])})"
                           for s in sorted(longest, key=lambda s: s["start"]))
         lines.append(f"- {v['id']}: {v['secondi'] / 60:.1f} min di parlato, {sheet}. Frasi: {frasi}")
+    mic = diar.get("microfono", {})
+    if lines and not mic.get("usata") and not mic.get("chi_registra"):
+        lines.append(f"\n**Attenzione**: la registrazione ha una sola traccia audio, quindi la voce di chi registra"
+                     f"{f' ({recorder})' if recorder else ''} non è separata e in Teams il suo riquadro non si evidenzia "
+                     "mai: nei campioni può comparire evidenziato chi aveva parlato prima. Se dalle frasi una voce è "
+                     "chiaramente sua, dalle il suo nome; se frasi e riquadri non concordano, certezza bassa.")
     return "\n".join(lines) or "(nessuna voce)"
 
 
@@ -207,7 +213,7 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
         tr["segments"] = split
         job.save("trascrizione.json", tr)
         mic = res["microfono"]
-        if recorder and mic.get("chi_registra") and not mic.get("incerta"):
+        if recorder and mic.get("usata") and mic.get("chi_registra") and not mic.get("incerta"):
             secs = next((v["secondi"] for v in res["voci"] if v["id"] == mic["chi_registra"]), 0.0)
             vec = diarize.voice_print(res, emb, mic["chi_registra"])
             if secs < diarize.PRINT_SECONDS:
@@ -237,6 +243,9 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
             job.log(f"  impronta di {recorder} non aggiornata: {mic['impronta_non_aggiornata']}")
     elif mic.get("motivo"):
         job.log(f"  traccia del microfono: {mic['motivo']}")
+    elif mic.get("da_impronta"):
+        job.log(f"  una sola traccia audio: chi registra riconosciuto dalla sua voce ({mic['chi_registra']}, "
+                f"impronta {mic['da_impronta']:.2f})")
     elif mic:
         job.log("  una sola traccia audio: chi registra non si distingue dagli altri "
                 "(in OBS registra il microfono anche sulla traccia 2, vedi la guida)")
@@ -260,7 +269,7 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
             tools=["Read"])
         p = job.path("voci_impronte.npy")
         emb = np.load(p) if p.is_file() else np.zeros((0, 1), np.float32)
-        res = diarize.resolve_names(voci, emb, evid, answer, len(tr["segments"]), recorder)
+        res = diarize.resolve_names(voci, emb, evid, answer, len(tr["segments"]), recorder, scan=riq)
         return {**res, "risposta": answer}
 
     nomi = job.step("nomi.json", "Nomi delle voci", do_nomi)
@@ -520,7 +529,7 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
     # 3. partecipanti dai riquadri con i nomi
     part = job.step("partecipanti.json", "Partecipanti dai fotogrammi",
                     lambda: read_people(job, prof, frame_list) if fr else dict(SENZA_VIDEO))
-    meta["piattaforma"] = part["piattaforma"]
+    meta["piattaforma"] = part["piattaforma"].split("(")[0].strip(" ,;.")[:40]     # a volte aggiunge una spiegazione
     shown = [p["nome"] for p in part["partecipanti"]]
     labels = shown + [recorder]
     recorder = rub.completo(recorder, book, labels)
@@ -585,7 +594,12 @@ def _run(job: Job, video: Path, with_transcript: bool, max_shots: int, block_min
             known.add(p["nome"])
 
     # 6b. ogni affermazione riletta sulla trascrizione
-    affid = affidabilita.valuta(entry, tr, copertura)
+    alone = False
+    if job.has("voci.json"):
+        mic = job.load("voci.json").get("microfono", {})
+        alone = not mic.get("chi_registra") and "meet" not in meta["piattaforma"].lower() and bool(fr) \
+            and not job.has(CORREZIONI)
+    affid = affidabilita.valuta(entry, tr, copertura, chi_registra_ignoto=alone)
     rep = check_report(job, prof, rep, tr, context, names_notes, book, affid, known)
     job.log(f"  affidabilità {affidabilita.testo(affid)}")
     job.record(affidabilita=affid)
@@ -706,4 +720,5 @@ def unclear_ranges(segments: list[dict], n: int = 10) -> list[str]:
 def nome_file(titolo: str, meta: dict) -> str:
     clean = re.sub(r'[<>:"/\\|?*]+', " ", titolo)
     clean = re.sub(r"\s+", " ", clean).strip()[:80]
-    return f"{meta['iso']} {clean}"
+    # una data che può essere quella dello scaricamento non va nel nome del documento
+    return clean if meta.get("nota_data", "").startswith("da verificare") else f"{meta['iso']} {clean}"
