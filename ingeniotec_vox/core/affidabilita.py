@@ -24,6 +24,9 @@ def valuta(entry: dict, tr: dict, copertura: float | None) -> dict:
         if level == BASSA or livello == ALTA:
             livello = level
 
+    if segs and "logprob" not in segs[0]:       # lavoro della 0.1.4 o precedente
+        lower(MEDIA, "trascrizione fatta con una versione precedente di Vox, che non segnalava le frasi "
+                     "poco chiare («Rifai da capo» le controlla)")
     unclear = _share(segs, lambda s: s.get("incerto"))
     if unclear >= INCERTO_MEDIA:
         lower(BASSA if unclear >= INCERTO_BASSA else MEDIA,

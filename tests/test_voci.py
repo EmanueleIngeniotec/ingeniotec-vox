@@ -148,6 +148,9 @@ def test_affidabilita() -> None:
     a = affidabilita.valuta({"avvisi": [ingresso.NO_VIDEO]}, {"segments": none, "duration": 100}, 0.0)
     assert a["livello"] == "Bassa" and len(a["motivi"]) == 3, a
     assert affidabilita.valuta({}, {"segments": [], "duration": 0}, None)["livello"] == "Media"
+    old = [{k: v for k, v in s.items() if k != "logprob"} for s in good]
+    a = affidabilita.valuta({}, {"segments": old, "duration": 100}, 1.0)
+    assert a["livello"] == "Media" and "versione precedente" in affidabilita.testo(a), a
     a = affidabilita.valuta({"durata": 1000}, {"segments": good, "duration": 100}, 1.0)
     assert "incompleta" in affidabilita.testo(a)
 
