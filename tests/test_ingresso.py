@@ -185,6 +185,29 @@ def test_finestra_piccola_secondo_tentativo() -> None:
     assert res[0].get("zoom") and sum(bool(f["riquadri"]) for f in res) > len(res) / 2, res[:2]
 
 
+def test_senza_riquadri_fotogrammi_interi() -> None:
+    """Bordo non riconosciuto (video troppo compresso): alla voce vanno fotogrammi interi, li legge Claude."""
+    from ingeniotec_vox import pipeline_call
+    grey = teams((1280, 720)).convert("L").convert("RGB")       # nessun colore: bordo invisibile al programma
+    p = media("grigio.mkv", [REMOTE], video=[grey])
+    scan = diarize.scan_highlights(p)
+    assert scan and not any(f["riquadri"] for f in scan)
+    diar = {"voci": [{"id": "V1", "secondi": 40}], "segmenti": [{"voce": "V1"}],
+            "pezzi": [[k * 4.0, k * 4.0 + 3, "V1", 0] for k in range(10)]}
+    ev = diarize.evidence(p, diar, scan, TMP / "interi")
+    s = ev["V1"]["campioni"]
+    assert len(s) == diarize.WHOLE_SAMPLES and all(x["riquadro"] is None for x in s), ev
+    with Image.open(TMP / "interi" / s[0]["file"]) as im:
+        assert im.width == diarize.WHOLE_WIDTH and abs(im.width / im.height - 16 / 9) < 0.02
+    assert (TMP / "interi" / ev["V1"]["foglio"]).is_file(), "foglio per «Correggi nomi»"
+    text = pipeline_call.voice_list(diar, ev, [seg_()])
+    assert "fotogrammi interi: #1 `voci_fogli/voce_V1_1.jpg`" in text and "foglio `" not in text, text
+
+
+def seg_() -> dict:
+    return {"start": 0, "end": 3, "text": "prova"}
+
+
 def test_fotogrammi_chiave_radi() -> None:
     cols = [Image.new("RGB", (320, 180), c) for c in ("navy", "white")]
     p = media("radi.mkv", [REMOTE], video=cols, gop=600)

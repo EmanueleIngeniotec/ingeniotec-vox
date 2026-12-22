@@ -70,6 +70,8 @@ ZOOM = 1.6              # secondo tentativo se non si trova quasi nessun riquadr
 HIGHLIGHT_WARN = 0.05   # sotto questa quota di fotogrammi chiave con un riquadro il log avvisa
 LAG = 0.8               # s: Teams evidenzia il riquadro con un po' di ritardo
 SAMPLES_PER_VOICE = 8
+WHOLE_SAMPLES = 6       # fotogrammi interi per una voce senza riquadri riconosciuti
+WHOLE_WIDTH = 1560      # px: larghezza a cui Claude vede l'immagine senza ridurla
 MIN_AGREE = 2           # campioni concordi per dare per certo il nome di una voce
 MIX_MARGIN = 0.06       # voce mista: vantaggio minimo della persona più simile sulla seconda
 MIX_MIN = 1.5           # s: un pezzo più corto di una voce mista non decide da solo
@@ -785,7 +787,10 @@ def _grab(video: Path, times: list[float]) -> dict:
 
 def evidence(video: Path, diar: dict, scan: list[dict], out_dir: Path,
              per_voice: int = SAMPLES_PER_VOICE) -> dict:
-    """Per ogni voce, fotogrammi in cui parla solo lei e riquadro evidenziato, in un foglio."""
+    """Per ogni voce, fotogrammi in cui parla solo lei e riquadro evidenziato, in un foglio.
+
+    Se di una voce si trovano meno di `MIN_AGREE` riquadri (video compresso, bordo di un colore diverso)
+    si aggiungono fotogrammi **interi**, senza riquadro (`file`): chi è evidenziato lo guarda Claude."""
     out_dir.mkdir(parents=True, exist_ok=True)
     if not scan:                # registrazione senza video
         return {}
@@ -810,26 +815,66 @@ def evidence(video: Path, diar: dict, scan: list[dict], out_dir: Path,
             t = round(min(p[0] + LAG + 0.7, p[1]), 2)
             if voice_at(diar, t):
                 extra_t[t] = v
+    whole: dict[str, list[float]] = {}
     if extra_t:
         for t, img in _grab(video, list(extra_t)).items():
             boxes = find_boxes(img, zoom)
             if len(boxes) == 1:
                 by_voice[extra_t[t]].append({"t": t, "riquadro": boxes[0]})
+            elif not boxes:
+                whole.setdefault(extra_t[t], []).append(t)
 
     chosen = {v: _spread(sorted(f, key=lambda s: s["t"]), per_voice) for v, f in by_voice.items()}
+    for v, f in chosen.items():
+        if len(f) < MIN_AGREE:
+            f += [{"t": t, "riquadro": None} for t in _spread(sorted(whole.get(v, [])), WHOLE_SAMPLES)]
     need = sorted({s["t"] for f in chosen.values() for s in f})
     images = _keyframes(video, need)
     missing = [t for t in need if t not in images]
     images.update(_grab(video, missing))
 
+    side = _meeting_side(scan, images)
     result = {}
     for v, samples in chosen.items():
         samples = [s for s in samples if s["t"] in images]
+        for k, s in enumerate(samples, 1):
+            if s["riquadro"] is None:
+                s["file"] = f"voce_{v}_{k}.jpg"
+                _whole_frame(images[s["t"]], side, out_dir / s["file"])
         sheet = out_dir / f"voce_{v}.jpg"
         if samples:
             _voice_sheet(v, samples, images, sheet)
         result[v] = {"campioni": samples, "foglio": sheet.name if samples else None}
     return result
+
+
+def _meeting_side(scan: list[dict], images: dict) -> tuple[int, int]:
+    """(numero di schermi affiancati, schermo della riunione): quello con più riquadri evidenziati,
+    altrimenti il primo a sinistra, come dice la guida."""
+    import numpy as np
+
+    from .frames import screens, split
+
+    first = next(iter(images.values()), None)
+    if first is None:
+        return 1, 0
+    n = split([np.asarray(im.convert("L")) for im in list(images.values())[:12]], screens(first.width, first.height))
+    count = [0] * n
+    for f in scan:
+        for b in f["riquadri"]:
+            count[min(int((b[0] + b[2]) / 2 // (first.width / n)), n - 1)] += 1
+    return n, count.index(max(count))
+
+
+def _whole_frame(img, side: tuple[int, int], dst: Path) -> None:
+    """Lo schermo della riunione per intero, abbastanza grande da vedere il bordo di un riquadro piccolo."""
+    from PIL import Image
+
+    n, k = side
+    w = img.width / n
+    im = img.convert("RGB").crop((round(k * w), 0, round((k + 1) * w), img.height))
+    f = WHOLE_WIDTH / im.width
+    im.resize((WHOLE_WIDTH, round(im.height * f)), Image.LANCZOS).save(dst, quality=90)
 
 
 def _keyframes(video: Path, times: list[float]) -> dict:
@@ -868,6 +913,12 @@ def _voice_sheet(voice: str, samples: list[dict], images: dict, dst: Path) -> No
     for k, s in enumerate(samples):
         im = images[s["t"]].convert("RGB")
         x, y = (k % cols) * 2 * W, (k // cols) * H
+        if s["riquadro"] is None:       # fotogramma intero, senza riquadro riconosciuto
+            f = min(2 * W / im.width, H / im.height)
+            sheet.paste(im.resize((round(im.width * f), round(im.height * f))), (x, y))
+            draw.rectangle([x, y, x + 185, y + 28], fill="yellow")
+            draw.text((x + 5, y + 3), f"{voice} #{k + 1} · {hms(s['t'])}", fill="black", font=font)
+            continue
         x0, y0, x1, y1 = s["riquadro"]
         if n > 1:               # più monitor affiancati: solo lo schermo con il riquadro
             w = im.width / n

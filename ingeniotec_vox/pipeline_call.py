@@ -118,8 +118,15 @@ def voice_list(diar: dict, evid: dict, segments: list[dict], recorder: str = "")
             continue
         else:
             ev = evid.get(v["id"], {})
-            sheet = (f"foglio `voci_fogli/{ev['foglio']}` con {len(ev['campioni'])} campioni"
-                     if ev.get("foglio") else "nessun campione con riquadro evidenziato")
+            boxed = [s for s in ev.get("campioni", []) if s.get("riquadro")]
+            whole = [f"#{n} `voci_fogli/{s['file']}`" for n, s in enumerate(ev.get("campioni", []), 1)
+                     if s.get("file")]
+            parts = []
+            if boxed:
+                parts.append(f"foglio `voci_fogli/{ev['foglio']}` con {len(boxed)} campioni")
+            if whole:
+                parts.append("fotogrammi interi: " + ", ".join(whole))
+            sheet = "; ".join(parts) or "nessun campione"
         own = [s for s, d in zip(segments, diar["segmenti"]) if d["voce"] == v["id"]]
         longest = sorted(own, key=lambda s: s["end"] - s["start"], reverse=True)[:4]
         frasi = "; ".join(f"«{s['text'][:160]}» ({frames.hms(s['start'])})"
@@ -197,7 +204,7 @@ def voices_and_names(job: Job, prof: Profile, video: Path, tr: dict, part: dict,
     if riq and seen / len(riq) < diarize.HIGHLIGHT_WARN:
         job.log("  ATTENZIONE: quasi nessun riquadro di chi parla riconosciuto nel video "
                 "(Teams non a schermo, vista senza riquadri o colore del bordo diverso): "
-                "le voci prenderanno il nome solo dal contenuto, controlla con «Correggi nomi»")
+                "chi è evidenziato lo cerca Claude nei fotogrammi interi, controlla con «Correggi nomi»")
     evid = job.step("evidenze.json", "Campioni delle voci",
                     lambda: diarize.evidence(video, voci, riq, job.path("voci_fogli")))
 
